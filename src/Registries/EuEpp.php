@@ -1834,4 +1834,120 @@ class EuEpp extends Epp
         return $return;
     }
 
+    // -------------------------------------------------------------------------
+    // Registrar info methods
+    // -------------------------------------------------------------------------
+
+    /**
+     * registrarFinanceInfo — returns payment mode, balances, etc.
+     */
+    public function registrarFinanceInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <registrar:info xmlns:registrar="http://www.eurid.eu/xml/epp/registrarFinance-1.0"/>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-registrar-finance-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $inf = $r->response->resData->children('http://www.eurid.eu/xml/epp/registrarFinance-1.0')->infData;
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'paymentMode' => (string)$inf->paymentMode,
+                'availableAmount' => (string)$inf->availableAmount,
+                'accountBalance' => (string)$inf->accountBalance,
+                'overdueAmount' => (string)$inf->overdueAmount,
+                'dueAmount' => (string)$inf->dueAmount,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    /**
+     * registrarHitPointsInfo — returns current and max hit points (and optional blockedUntil).
+     */
+    public function registrarHitPointsInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <registrar:info xmlns:registrar="http://www.eurid.eu/xml/epp/registrarHitPoints-1.0"/>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-registrar-hitpoints-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $inf = $r->response->resData->children('http://www.eurid.eu/xml/epp/registrarHitPoints-1.0')->infData;
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'nbrHitPoints' => (string)$inf->nbrHitPoints,
+                'maxNbrHitPoints' => (string)$inf->maxNbrHitPoints,
+                'blockedUntil' => (string)$inf->blockedUntil,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    /**
+     * registrationLimitsInfo — returns monthly registration counts and limits.
+     */
+    public function registrationLimitsInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <registrar:info xmlns:registrar="http://www.eurid.eu/xml/epp/registrationLimit-1.1"/>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-registrar-reglimits-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $inf = $r->response->resData->children('http://www.eurid.eu/xml/epp/registrationLimit-1.1')->infData;
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'monthlyRegistrations' => (string)$inf->monthlyRegistrations,
+                'maxMonthlyRegistrations' => (string)$inf->maxMonthlyRegistrations,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
 }
