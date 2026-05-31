@@ -1950,4 +1950,89 @@ class EuEpp extends Epp
         return $return;
     }
 
+    // -------------------------------------------------------------------------
+    // Domain quality / DNSSEC eligibility info
+    // -------------------------------------------------------------------------
+
+    /**
+     * dnsQualityInfo — returns DNS quality score for a domain.
+     * Params: domainname
+     */
+    public function dnsQualityInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <dnsQuality:info xmlns:dnsQuality="http://www.eurid.eu/xml/epp/dnsQuality-2.0">
+        <dnsQuality:name>' . htmlspecialchars($params['domainname']) . '</dnsQuality:name>
+      </dnsQuality:info>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-dnsquality-info-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $inf = $r->response->resData->children('http://www.eurid.eu/xml/epp/dnsQuality-2.0')->infData;
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'name' => (string)$inf->name,
+                'checkTime' => (string)$inf->checkTime,
+                'score' => (string)$inf->score,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    /**
+     * dnssecEligibilityInfo — returns DNSSEC eligibility for a domain.
+     * Params: domainname
+     */
+    public function dnssecEligibilityInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <dnssecEligibility:info xmlns:dnssecEligibility="http://www.eurid.eu/xml/epp/dnssecEligibility-1.0">
+        <dnssecEligibility:name>' . htmlspecialchars($params['domainname']) . '</dnssecEligibility:name>
+      </dnssecEligibility:info>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-dnsseceligibility-info-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $inf = $r->response->resData->children('http://www.eurid.eu/xml/epp/dnssecEligibility-1.0')->infData;
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'name' => (string)$inf->name,
+                'eligible' => (string)$inf->eligible,
+                'msg_detail' => (string)$inf->msg,
+                'eligibility_code' => (string)$inf->code,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
 }
