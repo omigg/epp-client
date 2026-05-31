@@ -178,6 +178,131 @@ class EuEpp extends Epp
     }
 
     /**
+     * contactInfo
+     *
+     * Extends the base contactInfo() to also parse the contact-ext-1.4:infData
+     * extension returned by EURid (type, lang, naturalPerson).
+     */
+    public function contactInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return array(
+                'code' => 2002,
+                'msg' => 'Command use error'
+            );
+        }
+
+        $return = array();
+        try {
+            $from = $to = array();
+            $from[] = '/{{ id }}/';
+            $to[] = htmlspecialchars($params['contact']);
+            $from[] = '/{{ authInfo }}/';
+            $authInfo = (isset($params['authInfoPw']) ? "<contact:authInfo>\n<contact:pw><![CDATA[{$params['authInfoPw']}]]></contact:pw>\n</contact:authInfo>" : '');
+            $to[] = $authInfo;
+            $from[] = '/{{ clTRID }}/';
+            $microtime = str_replace('.', '', round(microtime(1), 3));
+            $to[] = htmlspecialchars($this->prefix . '-contact-info-' . $microtime);
+            $from[] = "/<\w+:\w+>\s*<\/\w+:\w+>\s+/ims";
+            $to[] = '';
+            $xml = preg_replace($from, $to, '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="urn:ietf:params:xml:ns:epp-1.0 epp-1.0.xsd">
+  <command>
+    <info>
+      <contact:info xmlns:contact="urn:ietf:params:xml:ns:contact-1.0">
+        <contact:id>{{ id }}</contact:id>
+        {{ authInfo }}
+      </contact:info>
+    </info>
+    <clTRID>{{ clTRID }}</clTRID>
+  </command>
+</epp>');
+            $response = $this->writeRequest($xml);
+            $code = (int)$response->response->result->attributes()->code;
+            $msg = (string)$response->response->result->msg;
+            $r = $response->response->resData->children('urn:ietf:params:xml:ns:contact-1.0')->infData[0];
+
+            foreach ($r->postalInfo as $e) {
+                $name = (string)$e->name;
+                $org = (string)$e->org;
+                $street1 = $street2 = $street3 = '';
+                for ($i = 0; $i <= 2; $i++) {
+                    ${'street' . ($i + 1)} = (string)$e->addr->street[$i];
+                }
+                $city = (string)$e->addr->city;
+                $state = (string)$e->addr->sp;
+                $postal = (string)$e->addr->pc;
+                $country = (string)$e->addr->cc;
+            }
+            $id = (string)$r->id;
+            $status = array();
+            $i = 0;
+            foreach ($r->status as $e) {
+                $i++;
+                $status[$i] = (string)$e->attributes()->s;
+            }
+            $roid = (string)$r->roid;
+            $voice = (string)$r->voice;
+            $fax = (string)$r->fax;
+            $email = (string)$r->email;
+            $clID = (string)$r->clID;
+            $crID = (string)$r->crID;
+            $crDate = (string)$r->crDate;
+            $upID = (string)$r->upID;
+            $upDate = (string)$r->upDate;
+            $authInfo = (string)$r->authInfo->pw;
+
+            // Parse EURid contact-ext-1.4 extension
+            $euridType = $euridLang = $naturalPerson = '';
+            if (isset($response->response->extension)) {
+                $ext = $response->response->extension->children('http://www.eurid.eu/xml/epp/contact-ext-1.4');
+                if (isset($ext->infData)) {
+                    $euridType = (string)$ext->infData->type;
+                    $euridLang = (string)$ext->infData->lang;
+                    $naturalPerson = (string)$ext->infData->naturalPerson;
+                }
+            }
+
+            $return = array(
+                'id' => $id,
+                'roid' => $roid,
+                'code' => $code,
+                'status' => $status,
+                'msg' => $msg,
+                'name' => $name,
+                'org' => $org,
+                'street1' => $street1,
+                'street2' => $street2,
+                'street3' => $street3,
+                'city' => $city,
+                'state' => $state,
+                'postal' => $postal,
+                'country' => $country,
+                'voice' => $voice,
+                'fax' => $fax,
+                'email' => $email,
+                'clID' => $clID,
+                'crID' => $crID,
+                'crDate' => $crDate,
+                'upID' => $upID,
+                'upDate' => $upDate,
+                'authInfo' => $authInfo,
+                'euridType' => $euridType,
+                'euridLang' => $euridLang,
+                'naturalPerson' => $naturalPerson,
+            );
+        } catch (\Exception $e) {
+            $return = array(
+                'error' => $e->getMessage()
+            );
+        }
+
+        return $return;
+    }
+
+    /**
      * contactCreate
      */
     public function contactCreate($params = array())

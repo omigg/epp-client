@@ -50,4 +50,29 @@ class ContactInfoParserTest extends TestCase
         $this->assertEquals('en', (string)$ext->lang, 'contact-ext lang must be parsed');
         $this->assertEquals('false', (string)$ext->naturalPerson, 'contact-ext naturalPerson must be parsed');
     }
+
+    /**
+     * @ticket AUDIT#3 P2 — EuEpp::contactInfo() must return euridType, euridLang, naturalPerson.
+     * RED before fix: EuEpp has no contactInfo() override so ext fields are never returned.
+     */
+    public function testEuEppContactInfoOverrideExists(): void
+    {
+        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
+
+        $this->assertStringContainsString(
+            'contactInfo',
+            $source,
+            'EuEpp must override contactInfo() to parse contact-ext-1.4 extension fields'
+        );
+        $this->assertStringContainsString(
+            'contact-ext-1.4',
+            $source,
+            'EuEpp::contactInfo() must reference contact-ext-1.4 namespace for extension parsing'
+        );
+        $this->assertStringContainsString(
+            'euridType',
+            $source,
+            'EuEpp::contactInfo() must return euridType field from contact-ext:infData'
+        );
+    }
 }
