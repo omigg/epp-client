@@ -1228,6 +1228,68 @@ class EuEpp extends Epp
     }
 
     /**
+     * domainDeleteScheduled
+     *
+     * EURid-specific: schedule a domain deletion for a future date.
+     * Params: domainname, delDate (ISO 8601, e.g. '2024-02-28T00:00:00.0Z')
+     */
+    public function domainDeleteScheduled($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return array(
+                'code' => 2002,
+                'msg' => 'Command use error'
+            );
+        }
+
+        $return = array();
+        try {
+            $from = $to = array();
+            $from[] = '/{{ name }}/';
+            $to[] = htmlspecialchars($params['domainname']);
+            $from[] = '/{{ delDate }}/';
+            $to[] = htmlspecialchars($params['delDate']);
+            $from[] = '/{{ clTRID }}/';
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $to[] = htmlspecialchars($this->prefix . '-domain-deleteScheduled-' . $clTRID);
+            $xml = preg_replace($from, $to, '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="urn:ietf:params:xml:ns:epp-1.0 epp-1.0.xsd">
+  <command>
+    <delete>
+      <domain:delete xmlns:domain="urn:ietf:params:xml:ns:domain-1.0">
+        <domain:name>{{ name }}</domain:name>
+      </domain:delete>
+    </delete>
+    <extension>
+      <domain-ext:delete xmlns:domain-ext="http://www.eurid.eu/xml/epp/domain-ext-2.6">
+        <domain-ext:schedule>
+          <domain-ext:delDate>{{ delDate }}</domain-ext:delDate>
+        </domain-ext:schedule>
+      </domain-ext:delete>
+    </extension>
+    <clTRID>{{ clTRID }}</clTRID>
+  </command>
+</epp>');
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+
+            $return = array(
+                'code' => $code,
+                'msg' => $msg
+            );
+        } catch (\Exception $e) {
+            $return = array(
+                'error' => $e->getMessage()
+            );
+        }
+
+        return $return;
+    }
+
+    /**
      * domainRestore
      */
     public function domainRestore($params = array())
