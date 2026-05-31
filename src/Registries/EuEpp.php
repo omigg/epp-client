@@ -1061,6 +1061,14 @@ class EuEpp extends Epp
     
     /**
      * domainCreateDNSSEC
+     *
+     * Params:
+     *   domainname, period, registrant, contacts (assoc: type=>id), authInfoPw,
+     *   nss (optional array of hostAttr), dnssec (array of records).
+     *
+     * Each dnssec record is either:
+     *   dsData:  ['keyTag'=>..., 'alg'=>..., 'digestType'=>..., 'digest'=>...]
+     *   keyData: ['flags'=>..., 'protocol'=>..., 'alg'=>..., 'pubKey'=>...]
      */
     public function domainCreateDNSSEC($params = array())
     {
@@ -1089,7 +1097,6 @@ class EuEpp extends Epp
                     if (!empty($hostAttr['ipv6'])) {
                         $text .= '<domain:hostAddr ip="v6">' . htmlspecialchars($hostAttr['ipv6']) . '</domain:hostAddr>';
                     }
-                    
                     $text .= '</domain:hostAttr>' . "\n";
                 }
                 $from[] = '/{{ hostAttr }}/';
@@ -1098,31 +1105,41 @@ class EuEpp extends Epp
                 $from[] = '/{{ hostAttr }}/';
                 $to[] = '';
             }
+            $from[] = '/{{ registrant }}/';
+            $to[] = htmlspecialchars($params['registrant']);
+            $contactsText = '';
+            foreach ((array)($params['contacts'] ?? []) as $contactType => $contactID) {
+                if ($contactType === 'billing' || $contactType === 'tech') {
+                    $contactsText .= '<domain:contact type="' . $contactType . '">' . htmlspecialchars($contactID) . '</domain:contact>' . "\n";
+                }
+            }
+            $from[] = '/{{ contacts }}/';
+            $to[] = $contactsText;
             $from[] = '/{{ authInfoPw }}/';
             $to[] = htmlspecialchars($params['authInfoPw']);
-            if ($params['dnssec_records'] == 1) {
-                $from[] = '/{{ dnssec_data }}/';
-                $to[] = "<secDNS:dsData>
-                    <secDNS:keyTag>".htmlspecialchars($params['keyTag_1'])."</secDNS:keyTag>
-                    <secDNS:alg>".htmlspecialchars($params['alg_1'])."</secDNS:alg>
-                    <secDNS:digestType>".htmlspecialchars($params['digestType_1'])."</secDNS:digestType>
-                    <secDNS:digest>".htmlspecialchars($params['digest_1'])."</secDNS:digest>
-                  </secDNS:dsData>";
-            } else if ($params['dnssec_records'] == 2) {
-                $from[] = '/{{ dnssec_data }}/';
-                $to[] = "<secDNS:dsData>
-                    <secDNS:keyTag>".htmlspecialchars($params['keyTag_1'])."</secDNS:keyTag>
-                    <secDNS:alg>".htmlspecialchars($params['alg_1'])."</secDNS:alg>
-                    <secDNS:digestType>".htmlspecialchars($params['digestType_1'])."</secDNS:digestType>
-                    <secDNS:digest>".htmlspecialchars($params['digest_1'])."</secDNS:digest>
-                  </secDNS:dsData>
-                  <secDNS:dsData>
-                    <secDNS:keyTag>".htmlspecialchars($params['keyTag_2'])."</secDNS:keyTag>
-                    <secDNS:alg>".htmlspecialchars($params['alg_2'])."</secDNS:alg>
-                    <secDNS:digestType>".htmlspecialchars($params['digestType_2'])."</secDNS:digestType>
-                    <secDNS:digest>".htmlspecialchars($params['digest_2'])."</secDNS:digest>
-                  </secDNS:dsData>";
+
+            // Build DNSSEC records — supports both dsData and keyData formats
+            $dnssecText = '';
+            foreach ((array)($params['dnssec'] ?? []) as $rec) {
+                if (isset($rec['pubKey'])) {
+                    $dnssecText .= '<secDNS:keyData>'
+                        . '<secDNS:flags>' . (int)$rec['flags'] . '</secDNS:flags>'
+                        . '<secDNS:protocol>' . (int)$rec['protocol'] . '</secDNS:protocol>'
+                        . '<secDNS:alg>' . (int)$rec['alg'] . '</secDNS:alg>'
+                        . '<secDNS:pubKey>' . htmlspecialchars($rec['pubKey']) . '</secDNS:pubKey>'
+                        . '</secDNS:keyData>' . "\n";
+                } else {
+                    $dnssecText .= '<secDNS:dsData>'
+                        . '<secDNS:keyTag>' . (int)$rec['keyTag'] . '</secDNS:keyTag>'
+                        . '<secDNS:alg>' . (int)$rec['alg'] . '</secDNS:alg>'
+                        . '<secDNS:digestType>' . (int)$rec['digestType'] . '</secDNS:digestType>'
+                        . '<secDNS:digest>' . htmlspecialchars($rec['digest']) . '</secDNS:digest>'
+                        . '</secDNS:dsData>' . "\n";
+                }
             }
+            $from[] = '/{{ dnssec_data }}/';
+            $to[] = $dnssecText;
+
             $from[] = '/{{ clTRID }}/';
             $clTRID = str_replace('.', '', round(microtime(1), 3));
             $to[] = htmlspecialchars($this->prefix . '-domain-createDNSSEC-' . $clTRID);
@@ -1141,6 +1158,8 @@ class EuEpp extends Epp
         <domain:ns>
           {{ hostAttr }}
         </domain:ns>
+        <domain:registrant>{{ registrant }}</domain:registrant>
+        {{ contacts }}
         <domain:authInfo>
           <domain:pw>{{ authInfoPw }}</domain:pw>
         </domain:authInfo>
