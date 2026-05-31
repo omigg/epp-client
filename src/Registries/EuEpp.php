@@ -1238,4 +1238,391 @@ class EuEpp extends Epp
         throw new EppException("Domain report is not supported!");
     }
 
+    // -------------------------------------------------------------------------
+    // NS Group operations (EURid-specific, nsgroup-1.1)
+    // -------------------------------------------------------------------------
+
+    public function nsGroupCheck($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $names = is_array($params['name']) ? $params['name'] : [$params['name']];
+            $nameXml = '';
+            foreach ($names as $name) {
+                $nameXml .= '<nsgroup:name>' . htmlspecialchars($name) . '</nsgroup:name>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <check>
+      <nsgroup:check xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">'
+  . $nameXml
+  . '</nsgroup:check>
+    </check>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-check-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $groups = [];
+            $chkData = $r->response->resData->children('http://www.eurid.eu/xml/epp/nsgroup-1.1')->chkData;
+            foreach ($chkData->cd as $cd) {
+                $availStr = (string)$cd->name->attributes()->avail;
+                $groups[] = [
+                    'name' => (string)$cd->name,
+                    'avail' => ($availStr === 'true' || $availStr === '1'),
+                    'reason' => (string)($cd->reason ?? ''),
+                ];
+            }
+            $return = ['code' => $code, 'msg' => $msg, 'groups' => $groups];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function nsGroupCreate($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $nsXml = '';
+            foreach ((array)($params['nss'] ?? []) as $ns) {
+                $nsXml .= '<nsgroup:ns>' . htmlspecialchars($ns) . '</nsgroup:ns>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <create>
+      <nsgroup:create xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">
+        <nsgroup:name>' . htmlspecialchars($params['name']) . '</nsgroup:name>'
+  . $nsXml
+  . '</nsgroup:create>
+    </create>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-create-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function nsGroupInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <nsgroup:info xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">
+        <nsgroup:name>' . htmlspecialchars($params['name']) . '</nsgroup:name>
+      </nsgroup:info>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-info-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $infData = $r->response->resData->children('http://www.eurid.eu/xml/epp/nsgroup-1.1')->infData;
+            $nss = [];
+            foreach ($infData->ns as $ns) {
+                $nss[] = (string)$ns;
+            }
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'name' => (string)$infData->name,
+                'nss' => $nss,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function nsGroupUpdate($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $nsXml = '';
+            foreach ((array)($params['nss'] ?? []) as $ns) {
+                $nsXml .= '<nsgroup:ns>' . htmlspecialchars($ns) . '</nsgroup:ns>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <update>
+      <nsgroup:update xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">
+        <nsgroup:name>' . htmlspecialchars($params['name']) . '</nsgroup:name>'
+  . $nsXml
+  . '</nsgroup:update>
+    </update>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-update-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function nsGroupDelete($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <delete>
+      <nsgroup:delete xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">
+        <nsgroup:name>' . htmlspecialchars($params['name']) . '</nsgroup:name>
+      </nsgroup:delete>
+    </delete>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-delete-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Key Group operations (EURid-specific, keygroup-1.1)
+    // -------------------------------------------------------------------------
+
+    public function keyGroupCheck($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $names = is_array($params['name']) ? $params['name'] : [$params['name']];
+            $nameXml = '';
+            foreach ($names as $name) {
+                $nameXml .= '<keygroup:name>' . htmlspecialchars($name) . '</keygroup:name>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <check xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+      <keygroup:check>' . $nameXml . '</keygroup:check>
+    </check>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-check-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $groups = [];
+            $chkData = $r->response->resData->children('http://www.eurid.eu/xml/epp/keygroup-1.1')->chkData;
+            foreach ($chkData->cd as $cd) {
+                $availStr = (string)$cd->name->attributes()->avail;
+                $groups[] = [
+                    'name' => (string)$cd->name,
+                    'avail' => ($availStr === 'true' || $availStr === '1'),
+                    'reason' => (string)($cd->reason ?? ''),
+                ];
+            }
+            $return = ['code' => $code, 'msg' => $msg, 'groups' => $groups];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function keyGroupCreate($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $keyDataXml = '';
+            foreach ((array)($params['keyData'] ?? []) as $kd) {
+                $keyDataXml .= '<keygroup:keyData>'
+                    . '<keygroup:flags>' . (int)$kd['flags'] . '</keygroup:flags>'
+                    . '<keygroup:protocol>' . (int)$kd['protocol'] . '</keygroup:protocol>'
+                    . '<keygroup:alg>' . (int)$kd['alg'] . '</keygroup:alg>'
+                    . '<keygroup:pubKey>' . htmlspecialchars($kd['pubKey']) . '</keygroup:pubKey>'
+                    . '</keygroup:keyData>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <create xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+      <keygroup:create>
+        <keygroup:name>' . htmlspecialchars($params['name']) . '</keygroup:name>'
+  . $keyDataXml
+  . '</keygroup:create>
+    </create>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-create-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function keyGroupInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <keygroup:info xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+        <keygroup:name>' . htmlspecialchars($params['name']) . '</keygroup:name>
+      </keygroup:info>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-info-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $infData = $r->response->resData->children('http://www.eurid.eu/xml/epp/keygroup-1.1')->infData;
+            $keyData = [];
+            foreach ($infData->keyData as $kd) {
+                $keyData[] = [
+                    'flags' => (string)$kd->flags,
+                    'protocol' => (string)$kd->protocol,
+                    'alg' => (string)$kd->alg,
+                    'pubKey' => trim((string)$kd->pubKey),
+                ];
+            }
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'name' => (string)$infData->name,
+                'keyData' => $keyData,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function keyGroupUpdate($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $keyDataXml = '';
+            foreach ((array)($params['keyData'] ?? []) as $kd) {
+                $keyDataXml .= '<keygroup:keyData>'
+                    . '<keygroup:flags>' . (int)$kd['flags'] . '</keygroup:flags>'
+                    . '<keygroup:protocol>' . (int)$kd['protocol'] . '</keygroup:protocol>'
+                    . '<keygroup:alg>' . (int)$kd['alg'] . '</keygroup:alg>'
+                    . '<keygroup:pubKey>' . htmlspecialchars($kd['pubKey']) . '</keygroup:pubKey>'
+                    . '</keygroup:keyData>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <update xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+      <keygroup:update>
+        <keygroup:name>' . htmlspecialchars($params['name']) . '</keygroup:name>'
+  . $keyDataXml
+  . '</keygroup:update>
+    </update>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-update-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function keyGroupDelete($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <delete>
+      <keygroup:delete xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+        <keygroup:name>' . htmlspecialchars($params['name']) . '</keygroup:name>
+      </keygroup:delete>
+    </delete>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-delete-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
 }
