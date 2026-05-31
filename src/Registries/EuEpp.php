@@ -32,14 +32,74 @@ class EuEpp extends Epp
     protected function addLoginExtensions(\XMLWriter $xml): void
     {
         $xml->startElement('svcExtension');
-        $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/contact-ext-1.3');
-        $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/domain-ext-2.3');
+        $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/contact-ext-1.4');
+        $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/domain-ext-2.6');
         $xml->writeElement('extURI', 'urn:ietf:params:xml:ns:secDNS-1.1');
         $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/idn-1.0');
         $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/authInfo-1.1');
         $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/poll-1.2');
         $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/homoglyph-1.0');
         $xml->endElement(); // svcExtension
+    }
+
+    /**
+     * connect
+     *
+     * EURid override: EURid EPP authenticates by clID/pw over TLS (plus IP
+     * allowlisting) and does NOT require a client certificate. The base
+     * Epp::connect() always injects 'local_cert'/'local_pk' into the SSL
+     * context; PHP treats an empty string as a (missing) cert file path and
+     * aborts with "Unable to set local cert chain file ''". Here the cert,
+     * key, passphrase and cafile are added only when non-empty, so a cert-less
+     * connection works while certificate auth is still fully supported.
+     */
+    public function connect($params = array())
+    {
+        $host = (string) ($params['host'] ?? '');
+        $port = (int) ($params['port'] ?? 700);
+        $timeout = (int) ($params['timeout'] ?? 30);
+        $tls = (string) ($params['tls'] ?? '1.2');
+        $bind = $params['bind'] ?? false;
+        $bindip = (string) ($params['bindip'] ?? '');
+
+        if ($tls !== '1.3' && $tls !== '1.2' && $tls !== '1.1') {
+            throw new EppException('Invalid TLS version specified.');
+        }
+
+        $ssl = [
+            'verify_peer' => (bool) ($params['verify_peer'] ?? false),
+            'verify_peer_name' => (bool) ($params['verify_peer_name'] ?? false),
+            'allow_self_signed' => (bool) ($params['allow_self_signed'] ?? true),
+            'min_tls_version' => $tls,
+        ];
+
+        // Only set these when provided — an empty value aborts the TLS handshake.
+        foreach (['cafile', 'local_cert', 'local_pk', 'passphrase'] as $sslKey) {
+            if (!empty($params[$sslKey])) {
+                $ssl[$sslKey] = (string) $params[$sslKey];
+            }
+        }
+
+        $opts = ['ssl' => $ssl];
+        if ($bind) {
+            $opts['socket'] = ['bindto' => $bindip];
+        }
+
+        $context = stream_context_create($opts);
+        $this->resource = stream_socket_client(
+            "tls://{$host}:{$port}",
+            $errno,
+            $errmsg,
+            $timeout,
+            STREAM_CLIENT_CONNECT,
+            $context
+        );
+
+        if (!$this->resource) {
+            throw new EppException("Cannot connect to server '{$host}': {$errmsg}");
+        }
+
+        return $this->readResponse();
     }
 
     /**
@@ -118,9 +178,12 @@ class EuEpp extends Epp
     }
 
     /**
-     * contactCheck
+     * contactInfo
+     *
+     * Extends the base contactInfo() to also parse the contact-ext-1.4:infData
+     * extension returned by EURid (type, lang, naturalPerson).
      */
-    public function contactCheck($params = array())
+    public function contactInfo($params = array())
     {
         if (!$this->isLoggedIn) {
             return array(
@@ -128,8 +191,115 @@ class EuEpp extends Epp
                 'msg' => 'Command use error'
             );
         }
-        
-        throw new EppException("Contact check is not supported!");
+
+        $return = array();
+        try {
+            $from = $to = array();
+            $from[] = '/{{ id }}/';
+            $to[] = htmlspecialchars($params['contact']);
+            $from[] = '/{{ authInfo }}/';
+            $authInfo = (isset($params['authInfoPw']) ? "<contact:authInfo>\n<contact:pw><![CDATA[{$params['authInfoPw']}]]></contact:pw>\n</contact:authInfo>" : '');
+            $to[] = $authInfo;
+            $from[] = '/{{ clTRID }}/';
+            $microtime = str_replace('.', '', round(microtime(1), 3));
+            $to[] = htmlspecialchars($this->prefix . '-contact-info-' . $microtime);
+            $from[] = "/<\w+:\w+>\s*<\/\w+:\w+>\s+/ims";
+            $to[] = '';
+            $xml = preg_replace($from, $to, '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="urn:ietf:params:xml:ns:epp-1.0 epp-1.0.xsd">
+  <command>
+    <info>
+      <contact:info xmlns:contact="urn:ietf:params:xml:ns:contact-1.0">
+        <contact:id>{{ id }}</contact:id>
+        {{ authInfo }}
+      </contact:info>
+    </info>
+    <clTRID>{{ clTRID }}</clTRID>
+  </command>
+</epp>');
+            $response = $this->writeRequest($xml);
+            $code = (int)$response->response->result->attributes()->code;
+            $msg = (string)$response->response->result->msg;
+            $r = $response->response->resData->children('urn:ietf:params:xml:ns:contact-1.0')->infData[0];
+
+            foreach ($r->postalInfo as $e) {
+                $name = (string)$e->name;
+                $org = (string)$e->org;
+                $street1 = $street2 = $street3 = '';
+                for ($i = 0; $i <= 2; $i++) {
+                    ${'street' . ($i + 1)} = (string)$e->addr->street[$i];
+                }
+                $city = (string)$e->addr->city;
+                $state = (string)$e->addr->sp;
+                $postal = (string)$e->addr->pc;
+                $country = (string)$e->addr->cc;
+            }
+            $id = (string)$r->id;
+            $status = array();
+            $i = 0;
+            foreach ($r->status as $e) {
+                $i++;
+                $status[$i] = (string)$e->attributes()->s;
+            }
+            $roid = (string)$r->roid;
+            $voice = (string)$r->voice;
+            $fax = (string)$r->fax;
+            $email = (string)$r->email;
+            $clID = (string)$r->clID;
+            $crID = (string)$r->crID;
+            $crDate = (string)$r->crDate;
+            $upID = (string)$r->upID;
+            $upDate = (string)$r->upDate;
+            $authInfo = (string)$r->authInfo->pw;
+
+            // Parse EURid contact-ext-1.4 extension
+            $euridType = $euridLang = $naturalPerson = '';
+            if (isset($response->response->extension)) {
+                $ext = $response->response->extension->children('http://www.eurid.eu/xml/epp/contact-ext-1.4');
+                if (isset($ext->infData)) {
+                    $euridType = (string)$ext->infData->type;
+                    $euridLang = (string)$ext->infData->lang;
+                    $naturalPerson = (string)$ext->infData->naturalPerson;
+                }
+            }
+
+            $return = array(
+                'id' => $id,
+                'roid' => $roid,
+                'code' => $code,
+                'status' => $status,
+                'msg' => $msg,
+                'name' => $name,
+                'org' => $org,
+                'street1' => $street1,
+                'street2' => $street2,
+                'street3' => $street3,
+                'city' => $city,
+                'state' => $state,
+                'postal' => $postal,
+                'country' => $country,
+                'voice' => $voice,
+                'fax' => $fax,
+                'email' => $email,
+                'clID' => $clID,
+                'crID' => $crID,
+                'crDate' => $crDate,
+                'upID' => $upID,
+                'upDate' => $upDate,
+                'authInfo' => $authInfo,
+                'euridType' => $euridType,
+                'euridLang' => $euridLang,
+                'naturalPerson' => $naturalPerson,
+            );
+        } catch (\Exception $e) {
+            $return = array(
+                'error' => $e->getMessage()
+            );
+        }
+
+        return $return;
     }
 
     /**
@@ -215,7 +385,7 @@ class EuEpp extends Epp
       </contact:create>
     </create>
       <extension>
-        <contact-ext:create xmlns:contact-ext="http://www.eurid.eu/xml/epp/contact-ext-1.3">
+        <contact-ext:create xmlns:contact-ext="http://www.eurid.eu/xml/epp/contact-ext-1.4">
           <contact-ext:type>{{ type }}</contact-ext:type>
           <contact-ext:lang>en</contact-ext:lang>
           <contact-ext:naturalPerson>{{ isNatural }}</contact-ext:naturalPerson>
@@ -317,6 +487,11 @@ class EuEpp extends Epp
         </contact:chg>
       </contact:update>
     </update>
+    <extension>
+      <contact-ext:update xmlns:contact-ext="http://www.eurid.eu/xml/epp/contact-ext-1.4">
+        <contact-ext:chg/>
+      </contact-ext:update>
+    </extension>
     <clTRID>{{ clTRID }}</clTRID>
   </command>
 </epp>');
@@ -408,10 +583,10 @@ class EuEpp extends Epp
     <clTRID>{{ clTRID }}</clTRID>
   </command>
 </epp>');
-            $r = $this->writeRequest($xml);
-            $code = (int)$r->response->result->attributes()->code;
-            $msg = (string)$r->response->result->msg;
-            $r = $r->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->infData;
+            $response = $this->writeRequest($xml);
+            $code = (int)$response->response->result->attributes()->code;
+            $msg = (string)$response->response->result->msg;
+            $r = $response->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->infData;
             $name = (string)$r->name;
             $roid = (string)$r->roid;
             $status = array();
@@ -449,6 +624,39 @@ class EuEpp extends Epp
             $trDate = (string)$r->trDate;
             $authInfo = (string)$r->authInfo->pw;
 
+            // Parse domain-ext-2.6:infData extension
+            $onHold = $reserved = $quarantined = $suspended = $seized = $delayed = 'false';
+            $maxExtensionPeriod = '';
+            $registrantCountry = '';
+            $onsiteContacts = [];
+            $nsgroups = [];
+            $keygroup = '';
+            $deletionDate = '';
+            if (isset($response->response->extension)) {
+                $ext = $response->response->extension->children('http://www.eurid.eu/xml/epp/domain-ext-2.6');
+                if (isset($ext->infData)) {
+                    $inf = $ext->infData;
+                    $onHold = (string)$inf->onHold;
+                    $reserved = (string)$inf->reserved;
+                    $quarantined = (string)$inf->quarantined;
+                    $suspended = (string)$inf->suspended;
+                    $seized = (string)$inf->seized;
+                    $delayed = (string)$inf->delayed;
+                    $maxExtensionPeriod = (string)$inf->maxExtensionPeriod;
+                    $registrantCountry = (string)$inf->registrantCountry;
+                    $deletionDate = (string)$inf->deletionDate;
+                    foreach ($inf->contact as $c) {
+                        if ((string)$c->attributes()->type === 'onsite') {
+                            $onsiteContacts[] = (string)$c;
+                        }
+                    }
+                    foreach ($inf->nsgroup as $ng) {
+                        $nsgroups[] = (string)$ng;
+                    }
+                    $keygroup = (string)$inf->keygroup;
+                }
+            }
+
             $return = array(
                 'code' => $code,
                 'msg' => $msg,
@@ -466,7 +674,19 @@ class EuEpp extends Epp
                 'upDate' => $upDate,
                 'exDate' => $exDate,
                 'trDate' => $trDate,
-                'authInfo' => $authInfo
+                'authInfo' => $authInfo,
+                'onHold' => $onHold,
+                'reserved' => $reserved,
+                'quarantined' => $quarantined,
+                'suspended' => $suspended,
+                'seized' => $seized,
+                'delayed' => $delayed,
+                'maxExtensionPeriod' => $maxExtensionPeriod,
+                'registrantCountry' => $registrantCountry,
+                'onsiteContacts' => $onsiteContacts,
+                'nsgroups' => $nsgroups,
+                'keygroup' => $keygroup,
+                'deletionDate' => $deletionDate,
             );
         } catch (\Exception $e) {
             $return = array(
@@ -767,6 +987,25 @@ class EuEpp extends Epp
             $to[] = $text;
             $from[] = '/{{ authInfoPw }}/';
             $to[] = htmlspecialchars($params['authInfoPw']);
+
+            // Build domain-ext-2.6:create extension (onsite contacts, nsgroups, keygroup)
+            $extCreate = '';
+            if (!empty($params['onsite']) || !empty($params['nsgroups']) || !empty($params['keygroup'])) {
+                $extCreate .= '<extension><domain-ext:create xmlns:domain-ext="http://www.eurid.eu/xml/epp/domain-ext-2.6">';
+                foreach ((array)($params['onsite'] ?? []) as $onsiteId) {
+                    $extCreate .= '<domain-ext:contact type="onsite">' . htmlspecialchars($onsiteId) . '</domain-ext:contact>';
+                }
+                foreach ((array)($params['nsgroups'] ?? []) as $ng) {
+                    $extCreate .= '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
+                }
+                if (!empty($params['keygroup'])) {
+                    $extCreate .= '<domain-ext:keygroup>' . htmlspecialchars($params['keygroup']) . '</domain-ext:keygroup>';
+                }
+                $extCreate .= '</domain-ext:create></extension>';
+            }
+            $from[] = '/{{ domain_ext_create }}/';
+            $to[] = $extCreate;
+
             $from[] = '/{{ clTRID }}/';
             $clTRID = str_replace('.', '', round(microtime(1), 3));
             $to[] = htmlspecialchars($this->prefix . '-domain-create-' . $clTRID);
@@ -792,6 +1031,7 @@ class EuEpp extends Epp
         </domain:authInfo>
       </domain:create>
     </create>
+    {{ domain_ext_create }}
     <clTRID>{{ clTRID }}</clTRID>
   </command>
 </epp>');
@@ -996,6 +1236,457 @@ class EuEpp extends Epp
         }
         
         throw new EppException("Domain report is not supported!");
+    }
+
+    // -------------------------------------------------------------------------
+    // Poll (EURid override to parse poll-1.2:pollData extension)
+    // -------------------------------------------------------------------------
+
+    public function pollReq()
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <poll op="req"/>
+    <clTRID>' . htmlspecialchars($this->prefix . '-poll-req-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $messages = (int)($r->response->msgQ->attributes()->count ?? 0);
+            $last_id = (string)($r->response->msgQ->attributes()->id ?? '');
+            $qDate = (string)($r->response->msgQ->qDate ?? '');
+            $last_msg = (string)($r->response->msgQ->msg ?? '');
+
+            // Parse poll-1.2:pollData extension (EURid-specific)
+            $pollContext = $pollObjectType = $pollObject = $pollObjectUnicode = '';
+            $pollAction = $pollCode = $pollDetail = '';
+            if (isset($r->response->resData)) {
+                $pollData = $r->response->resData->children('http://www.eurid.eu/xml/epp/poll-1.2')->pollData;
+                if ($pollData->count() > 0) {
+                    $pollContext = (string)$pollData->context;
+                    $pollObjectType = (string)$pollData->objectType;
+                    $pollObject = (string)$pollData->object;
+                    $pollObjectUnicode = (string)$pollData->objectUnicode;
+                    $pollAction = (string)$pollData->action;
+                    $pollCode = (string)$pollData->code;
+                    $pollDetail = (string)$pollData->detail;
+                }
+            }
+
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'messages' => $messages,
+                'last_id' => $last_id,
+                'qDate' => $qDate,
+                'last_msg' => $last_msg,
+                'poll_context' => $pollContext,
+                'poll_objectType' => $pollObjectType,
+                'poll_object' => $pollObject,
+                'poll_objectUnicode' => $pollObjectUnicode,
+                'poll_action' => $pollAction,
+                'poll_code' => $pollCode,
+                'poll_detail' => $pollDetail,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    // -------------------------------------------------------------------------
+    // NS Group operations (EURid-specific, nsgroup-1.1)
+    // -------------------------------------------------------------------------
+
+    public function nsGroupCheck($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $names = is_array($params['name']) ? $params['name'] : [$params['name']];
+            $nameXml = '';
+            foreach ($names as $name) {
+                $nameXml .= '<nsgroup:name>' . htmlspecialchars($name) . '</nsgroup:name>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <check>
+      <nsgroup:check xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">'
+  . $nameXml
+  . '</nsgroup:check>
+    </check>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-check-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $groups = [];
+            $chkData = $r->response->resData->children('http://www.eurid.eu/xml/epp/nsgroup-1.1')->chkData;
+            foreach ($chkData->cd as $cd) {
+                $availStr = (string)$cd->name->attributes()->avail;
+                $groups[] = [
+                    'name' => (string)$cd->name,
+                    'avail' => ($availStr === 'true' || $availStr === '1'),
+                    'reason' => (string)($cd->reason ?? ''),
+                ];
+            }
+            $return = ['code' => $code, 'msg' => $msg, 'groups' => $groups];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function nsGroupCreate($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $nsXml = '';
+            foreach ((array)($params['nss'] ?? []) as $ns) {
+                $nsXml .= '<nsgroup:ns>' . htmlspecialchars($ns) . '</nsgroup:ns>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <create>
+      <nsgroup:create xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">
+        <nsgroup:name>' . htmlspecialchars($params['name']) . '</nsgroup:name>'
+  . $nsXml
+  . '</nsgroup:create>
+    </create>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-create-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function nsGroupInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <nsgroup:info xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">
+        <nsgroup:name>' . htmlspecialchars($params['name']) . '</nsgroup:name>
+      </nsgroup:info>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-info-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $infData = $r->response->resData->children('http://www.eurid.eu/xml/epp/nsgroup-1.1')->infData;
+            $nss = [];
+            foreach ($infData->ns as $ns) {
+                $nss[] = (string)$ns;
+            }
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'name' => (string)$infData->name,
+                'nss' => $nss,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function nsGroupUpdate($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $nsXml = '';
+            foreach ((array)($params['nss'] ?? []) as $ns) {
+                $nsXml .= '<nsgroup:ns>' . htmlspecialchars($ns) . '</nsgroup:ns>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <update>
+      <nsgroup:update xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">
+        <nsgroup:name>' . htmlspecialchars($params['name']) . '</nsgroup:name>'
+  . $nsXml
+  . '</nsgroup:update>
+    </update>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-update-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function nsGroupDelete($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <delete>
+      <nsgroup:delete xmlns:nsgroup="http://www.eurid.eu/xml/epp/nsgroup-1.1">
+        <nsgroup:name>' . htmlspecialchars($params['name']) . '</nsgroup:name>
+      </nsgroup:delete>
+    </delete>
+    <clTRID>' . htmlspecialchars($this->prefix . '-nsgroup-delete-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Key Group operations (EURid-specific, keygroup-1.1)
+    // -------------------------------------------------------------------------
+
+    public function keyGroupCheck($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $names = is_array($params['name']) ? $params['name'] : [$params['name']];
+            $nameXml = '';
+            foreach ($names as $name) {
+                $nameXml .= '<keygroup:name>' . htmlspecialchars($name) . '</keygroup:name>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <check xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+      <keygroup:check>' . $nameXml . '</keygroup:check>
+    </check>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-check-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $groups = [];
+            $chkData = $r->response->resData->children('http://www.eurid.eu/xml/epp/keygroup-1.1')->chkData;
+            foreach ($chkData->cd as $cd) {
+                $availStr = (string)$cd->name->attributes()->avail;
+                $groups[] = [
+                    'name' => (string)$cd->name,
+                    'avail' => ($availStr === 'true' || $availStr === '1'),
+                    'reason' => (string)($cd->reason ?? ''),
+                ];
+            }
+            $return = ['code' => $code, 'msg' => $msg, 'groups' => $groups];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function keyGroupCreate($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $keyDataXml = '';
+            foreach ((array)($params['keyData'] ?? []) as $kd) {
+                $keyDataXml .= '<keygroup:keyData>'
+                    . '<keygroup:flags>' . (int)$kd['flags'] . '</keygroup:flags>'
+                    . '<keygroup:protocol>' . (int)$kd['protocol'] . '</keygroup:protocol>'
+                    . '<keygroup:alg>' . (int)$kd['alg'] . '</keygroup:alg>'
+                    . '<keygroup:pubKey>' . htmlspecialchars($kd['pubKey']) . '</keygroup:pubKey>'
+                    . '</keygroup:keyData>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <create xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+      <keygroup:create>
+        <keygroup:name>' . htmlspecialchars($params['name']) . '</keygroup:name>'
+  . $keyDataXml
+  . '</keygroup:create>
+    </create>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-create-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function keyGroupInfo($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <info>
+      <keygroup:info xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+        <keygroup:name>' . htmlspecialchars($params['name']) . '</keygroup:name>
+      </keygroup:info>
+    </info>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-info-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $infData = $r->response->resData->children('http://www.eurid.eu/xml/epp/keygroup-1.1')->infData;
+            $keyData = [];
+            foreach ($infData->keyData as $kd) {
+                $keyData[] = [
+                    'flags' => (string)$kd->flags,
+                    'protocol' => (string)$kd->protocol,
+                    'alg' => (string)$kd->alg,
+                    'pubKey' => trim((string)$kd->pubKey),
+                ];
+            }
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'name' => (string)$infData->name,
+                'keyData' => $keyData,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function keyGroupUpdate($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $keyDataXml = '';
+            foreach ((array)($params['keyData'] ?? []) as $kd) {
+                $keyDataXml .= '<keygroup:keyData>'
+                    . '<keygroup:flags>' . (int)$kd['flags'] . '</keygroup:flags>'
+                    . '<keygroup:protocol>' . (int)$kd['protocol'] . '</keygroup:protocol>'
+                    . '<keygroup:alg>' . (int)$kd['alg'] . '</keygroup:alg>'
+                    . '<keygroup:pubKey>' . htmlspecialchars($kd['pubKey']) . '</keygroup:pubKey>'
+                    . '</keygroup:keyData>';
+            }
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <update xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+      <keygroup:update>
+        <keygroup:name>' . htmlspecialchars($params['name']) . '</keygroup:name>'
+  . $keyDataXml
+  . '</keygroup:update>
+    </update>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-update-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    public function keyGroupDelete($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <delete>
+      <keygroup:delete xmlns:keygroup="http://www.eurid.eu/xml/epp/keygroup-1.1">
+        <keygroup:name>' . htmlspecialchars($params['name']) . '</keygroup:name>
+      </keygroup:delete>
+    </delete>
+    <clTRID>' . htmlspecialchars($this->prefix . '-keygroup-delete-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
     }
 
 }
