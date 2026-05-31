@@ -22,5 +22,16 @@
             "Pinga\\Tembo\\": "src/",
             "Pinga\\Tembo\\Exception\\": "src/Exception/"
         }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Pinga\\Tembo\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^13.1"
     }
 }
