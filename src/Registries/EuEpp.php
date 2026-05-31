@@ -790,7 +790,25 @@ class EuEpp extends Epp
             }
 
             // Step 4: Generate update XML
-            if (!empty($add) || !empty($rem)) {
+            $extAddItems = [];
+            $extRemItems = [];
+
+            // Collect nsgroup adds/rems from params (direct nsgroup changes, no current-state diff)
+            foreach ((array)($params['nsgroups_add'] ?? []) as $ng) {
+                $extAddItems[] = '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
+            }
+            foreach ((array)($params['nsgroups_rem'] ?? []) as $ng) {
+                $extRemItems[] = '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
+            }
+            // Collect keygroup adds/rems
+            foreach ((array)($params['keygroups_add'] ?? []) as $kg) {
+                $extAddItems[] = '<domain-ext:keygroup>' . htmlspecialchars($kg) . '</domain-ext:keygroup>';
+            }
+            foreach ((array)($params['keygroups_rem'] ?? []) as $kg) {
+                $extRemItems[] = '<domain-ext:keygroup>' . htmlspecialchars($kg) . '</domain-ext:keygroup>';
+            }
+
+            if (!empty($add) || !empty($rem) || !empty($extAddItems) || !empty($extRemItems)) {
                 $from = $to = array();
                 $addXml = '';
                 foreach ($add as $ns) {
@@ -823,6 +841,22 @@ class EuEpp extends Epp
 
                 $from[] = '/{{ rem }}/';
                 $to[] = (empty($remXml) ? '' : "<domain:rem><domain:ns>\n{$remXml}</domain:ns></domain:rem>\n");
+
+                // Build domain-ext:update for nsgroup/keygroup changes
+                $extBlock = '';
+                if (!empty($extAddItems) || !empty($extRemItems)) {
+                    $extBlock = '<extension><domain-ext:update xmlns:domain-ext="http://www.eurid.eu/xml/epp/domain-ext-2.6">';
+                    if (!empty($extAddItems)) {
+                        $extBlock .= '<domain-ext:add>' . implode('', $extAddItems) . '</domain-ext:add>';
+                    }
+                    if (!empty($extRemItems)) {
+                        $extBlock .= '<domain-ext:rem>' . implode('', $extRemItems) . '</domain-ext:rem>';
+                    }
+                    $extBlock .= '</domain-ext:update></extension>';
+                }
+                $from[] = '/{{ domain_ext_update }}/';
+                $to[] = $extBlock;
+
                 $from[] = '/{{ name }}/';
                 $to[] = htmlspecialchars($params['domainname']);
                 $from[] = '/{{ clTRID }}/';
@@ -843,6 +877,7 @@ class EuEpp extends Epp
             {{ rem }}
               </domain:update>
             </update>
+            {{ domain_ext_update }}
             <clTRID>{{ clTRID }}</clTRID>
           </command>
         </epp>');
@@ -882,20 +917,48 @@ class EuEpp extends Epp
             $from[] = '/{{ name }}/';
             $to[] = htmlspecialchars($params['domainname']);
             if ($params['contacttype'] === 'registrant') {
-            $from[] = '/{{ add }}/';
-            $to[] = "";
-            $from[] = '/{{ rem }}/';
-            $to[] = "";
-            $from[] = '/{{ chg }}/';
-            $to[] = "<domain:chg><domain:registrant>".htmlspecialchars($params['new_contactid'])."</domain:registrant></domain:chg>\n";
+                $from[] = '/{{ add }}/';
+                $to[] = '';
+                $from[] = '/{{ rem }}/';
+                $to[] = '';
+                $from[] = '/{{ chg }}/';
+                $to[] = '<domain:chg><domain:registrant>' . htmlspecialchars($params['new_contactid']) . '</domain:registrant></domain:chg>' . "\n";
+            } elseif ($params['contacttype'] === 'onsite' || $params['contacttype'] === 'reseller') {
+                // EURid onsite/reseller contacts live in the domain-ext:update extension
+                $from[] = '/{{ add }}/';
+                $to[] = '';
+                $from[] = '/{{ rem }}/';
+                $to[] = '';
+                $from[] = '/{{ chg }}/';
+                $to[] = '';
             } else {
-            $from[] = '/{{ add }}/';
-            $to[] = "<domain:add><domain:contact type=\"".htmlspecialchars($params['contacttype'])."\">".htmlspecialchars($params['new_contactid'])."</domain:contact></domain:add>\n";
-            $from[] = '/{{ rem }}/';
-            $to[] = "<domain:rem><domain:contact type=\"".htmlspecialchars($params['contacttype'])."\">".htmlspecialchars($params['old_contactid'])."</domain:contact></domain:rem>\n";
-            $from[] = '/{{ chg }}/';
-            $to[] = "";    
+                $from[] = '/{{ add }}/';
+                $to[] = '<domain:add><domain:contact type="' . htmlspecialchars($params['contacttype']) . '">' . htmlspecialchars($params['new_contactid']) . '</domain:contact></domain:add>' . "\n";
+                $from[] = '/{{ rem }}/';
+                $to[] = '<domain:rem><domain:contact type="' . htmlspecialchars($params['contacttype']) . '">' . htmlspecialchars($params['old_contactid']) . '</domain:contact></domain:rem>' . "\n";
+                $from[] = '/{{ chg }}/';
+                $to[] = '';
             }
+
+            // Build domain-ext:update for onsite/reseller contacts
+            $extBlock = '';
+            if ($params['contacttype'] === 'onsite' || $params['contacttype'] === 'reseller') {
+                $type = htmlspecialchars($params['contacttype']);
+                $extAddXml = !empty($params['new_contactid'])
+                    ? '<domain-ext:add><domain-ext:contact type="' . $type . '">' . htmlspecialchars($params['new_contactid']) . '</domain-ext:contact></domain-ext:add>'
+                    : '';
+                $extRemXml = !empty($params['old_contactid'])
+                    ? '<domain-ext:rem><domain-ext:contact type="' . $type . '">' . htmlspecialchars($params['old_contactid']) . '</domain-ext:contact></domain-ext:rem>'
+                    : '';
+                if ($extAddXml || $extRemXml) {
+                    $extBlock = '<extension><domain-ext:update xmlns:domain-ext="http://www.eurid.eu/xml/epp/domain-ext-2.6">'
+                        . $extAddXml . $extRemXml
+                        . '</domain-ext:update></extension>';
+                }
+            }
+            $from[] = '/{{ domain_ext_update }}/';
+            $to[] = $extBlock;
+
             $from[] = '/{{ clTRID }}/';
             $clTRID = str_replace('.', '', round(microtime(1), 3));
             $to[] = htmlspecialchars($this->prefix . '-domain-updateContact-' . $clTRID);
@@ -916,6 +979,7 @@ class EuEpp extends Epp
        {{ chg }}
      </domain:update>
    </update>
+   {{ domain_ext_update }}
    <clTRID>{{ clTRID }}</clTRID>
  </command>
 </epp>');
@@ -935,7 +999,7 @@ class EuEpp extends Epp
 
         return $return;
     }
-    
+
     /**
      * domainCreate
      */
