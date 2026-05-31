@@ -942,6 +942,25 @@ class EuEpp extends Epp
             $to[] = $text;
             $from[] = '/{{ authInfoPw }}/';
             $to[] = htmlspecialchars($params['authInfoPw']);
+
+            // Build domain-ext-2.6:create extension (onsite contacts, nsgroups, keygroup)
+            $extCreate = '';
+            if (!empty($params['onsite']) || !empty($params['nsgroups']) || !empty($params['keygroup'])) {
+                $extCreate .= '<extension><domain-ext:create xmlns:domain-ext="http://www.eurid.eu/xml/epp/domain-ext-2.6">';
+                foreach ((array)($params['onsite'] ?? []) as $onsiteId) {
+                    $extCreate .= '<domain-ext:contact type="onsite">' . htmlspecialchars($onsiteId) . '</domain-ext:contact>';
+                }
+                foreach ((array)($params['nsgroups'] ?? []) as $ng) {
+                    $extCreate .= '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
+                }
+                if (!empty($params['keygroup'])) {
+                    $extCreate .= '<domain-ext:keygroup>' . htmlspecialchars($params['keygroup']) . '</domain-ext:keygroup>';
+                }
+                $extCreate .= '</domain-ext:create></extension>';
+            }
+            $from[] = '/{{ domain_ext_create }}/';
+            $to[] = $extCreate;
+
             $from[] = '/{{ clTRID }}/';
             $clTRID = str_replace('.', '', round(microtime(1), 3));
             $to[] = htmlspecialchars($this->prefix . '-domain-create-' . $clTRID);
@@ -967,6 +986,7 @@ class EuEpp extends Epp
         </domain:authInfo>
       </domain:create>
     </create>
+    {{ domain_ext_create }}
     <clTRID>{{ clTRID }}</clTRID>
   </command>
 </epp>');

@@ -38,6 +38,26 @@ class DomainCreateTest extends TestCase
     }
 
     /**
+     * @ticket AUDIT#5 P2 — EuEpp::domainCreate() must support domain-ext-2.6 extension.
+     * RED before fix: EuEpp.php domainCreate XML template has no extension block.
+     */
+    public function testEuEppDomainCreateSupportsExtension(): void
+    {
+        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
+
+        $this->assertStringContainsString(
+            'domain-ext-2.6',
+            substr($source, strpos($source, 'function domainCreate(')),
+            'EuEpp::domainCreate() must include domain-ext-2.6 extension support'
+        );
+        $this->assertStringContainsString(
+            'domain-ext:create',
+            $source,
+            'EuEpp::domainCreate() must emit domain-ext:create element when needed'
+        );
+    }
+
+    /**
      * @ticket AUDIT#5 P2 — domainCreate with onsite/nsgroup extension.
      */
     public function testDomainCreateExtensionWithOnsiteAndNsgroup(): void
