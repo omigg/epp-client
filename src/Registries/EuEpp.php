@@ -1354,6 +1354,201 @@ class EuEpp extends Epp
     }
 
     /**
+     * domainTransfer — EURid override
+     *
+     * op=request: includes domain-ext-2.6:transfer extension with registrant and contacts.
+     * op=query:   standard EPP query (no authInfo or extension required).
+     *
+     * Params (request): domainname, authInfoPw, registrant, contacts (assoc type=>id),
+     *   period (optional, int years), nss (optional hostAttr array),
+     *   nsgroups (optional array), dnssec (optional keyData array).
+     * Params (query): domainname.
+     */
+    public function domainTransfer($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+
+        $op = $params['op'] ?? 'request';
+
+        if ($op === 'query') {
+            $return = [];
+            try {
+                $name = htmlspecialchars($params['domainname']);
+                $clTRID = str_replace('.', '', round(microtime(1), 3));
+                $trID = htmlspecialchars($this->prefix . '-domain-transfer-' . $clTRID);
+                $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <transfer op="query">
+      <domain:transfer xmlns:domain="urn:ietf:params:xml:ns:domain-1.0">
+        <domain:name>' . $name . '</domain:name>
+      </domain:transfer>
+    </transfer>
+    <clTRID>' . $trID . '</clTRID>
+  </command>
+</epp>';
+                $r = $this->writeRequest($xml);
+                $code = (int)$r->response->result->attributes()->code;
+                $msg = (string)$r->response->result->msg;
+                $return = ['code' => $code, 'msg' => $msg];
+                if (isset($r->response->resData)) {
+                    $trnData = $r->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->trnData;
+                    $return['name'] = (string)($trnData->name ?? '');
+                    $return['trStatus'] = (string)($trnData->trStatus ?? '');
+                }
+            } catch (\Exception $e) {
+                $return = ['error' => $e->getMessage()];
+            }
+            return $return;
+        }
+
+        // op = request
+        $return = [];
+        try {
+            $name = htmlspecialchars($params['domainname']);
+            $authPw = htmlspecialchars($params['authInfoPw']);
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $trID = htmlspecialchars($this->prefix . '-domain-transfer-' . $clTRID);
+
+            $periodBlock = '';
+            if (!empty($params['period'])) {
+                $periodBlock = '<domain:period unit="y">' . (int)$params['period'] . '</domain:period>';
+            }
+
+            // domain-ext:transfer extension (registrant + contacts mandatory for EURid)
+            $extParts = '';
+            if (!empty($params['registrant'])) {
+                $extParts .= '<domain-ext:registrant>' . htmlspecialchars($params['registrant']) . '</domain-ext:registrant>';
+            }
+            foreach ((array)($params['contacts'] ?? []) as $type => $id) {
+                $extParts .= '<domain-ext:contact type="' . htmlspecialchars($type) . '">' . htmlspecialchars($id) . '</domain-ext:contact>';
+            }
+            // Optional: inline nameservers
+            if (!empty($params['nss'])) {
+                $nsBlock = '';
+                foreach ($params['nss'] as $hostAttr) {
+                    $nsBlock .= '<domain:hostAttr>';
+                    $nsBlock .= '<domain:hostName>' . htmlspecialchars($hostAttr['hostName']) . '</domain:hostName>';
+                    if (!empty($hostAttr['ipv4'])) {
+                        $nsBlock .= '<domain:hostAddr ip="v4">' . htmlspecialchars($hostAttr['ipv4']) . '</domain:hostAddr>';
+                    }
+                    if (!empty($hostAttr['ipv6'])) {
+                        $nsBlock .= '<domain:hostAddr ip="v6">' . htmlspecialchars($hostAttr['ipv6']) . '</domain:hostAddr>';
+                    }
+                    $nsBlock .= '</domain:hostAttr>';
+                }
+                $extParts .= '<domain-ext:ns xmlns:domain="urn:ietf:params:xml:ns:domain-1.0">' . $nsBlock . '</domain-ext:ns>';
+            }
+            // Optional: nsgroups
+            foreach ((array)($params['nsgroups'] ?? []) as $ng) {
+                $extParts .= '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
+            }
+            // Optional: registrarReference
+            if (!empty($params['registrarReference'])) {
+                $extParts .= '<domain-ext:registrarReference>' . htmlspecialchars($params['registrarReference']) . '</domain-ext:registrarReference>';
+            }
+
+            $euridExt = '<domain-ext:transfer xmlns:domain-ext="http://www.eurid.eu/xml/epp/domain-ext-2.6">'
+                . '<domain-ext:request>' . $extParts . '</domain-ext:request>'
+                . '</domain-ext:transfer>';
+
+            // Optional: secDNS extension
+            $secDnsBlock = '';
+            if (!empty($params['dnssec'])) {
+                $secDnsBlock = '<secDNS:create xmlns:secDNS="urn:ietf:params:xml:ns:secDNS-1.1">';
+                foreach ($params['dnssec'] as $kd) {
+                    $secDnsBlock .= '<secDNS:keyData>'
+                        . '<secDNS:flags>' . (int)$kd['flags'] . '</secDNS:flags>'
+                        . '<secDNS:protocol>' . (int)$kd['protocol'] . '</secDNS:protocol>'
+                        . '<secDNS:alg>' . (int)$kd['alg'] . '</secDNS:alg>'
+                        . '<secDNS:pubKey>' . htmlspecialchars($kd['pubKey']) . '</secDNS:pubKey>'
+                        . '</secDNS:keyData>';
+                }
+                $secDnsBlock .= '</secDNS:create>';
+            }
+
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <transfer op="request">
+      <domain:transfer xmlns:domain="urn:ietf:params:xml:ns:domain-1.0">
+        <domain:name>' . $name . '</domain:name>
+        ' . $periodBlock . '
+        <domain:authInfo>
+          <domain:pw>' . $authPw . '</domain:pw>
+        </domain:authInfo>
+      </domain:transfer>
+    </transfer>
+    <extension>
+      ' . $euridExt . '
+      ' . $secDnsBlock . '
+    </extension>
+    <clTRID>' . $trID . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $return = ['code' => $code, 'msg' => $msg];
+            if (isset($r->response->resData)) {
+                $trnData = $r->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->trnData;
+                $return['name'] = (string)($trnData->name ?? '');
+                $return['trStatus'] = (string)($trnData->trStatus ?? '');
+            }
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    /**
+     * domainUndelete — EURid cancel scheduled deletion (domain-ext:cancel)
+     *
+     * Sends a delete command with <domain-ext:cancel/> extension to cancel
+     * a previously scheduled domain deletion.
+     *
+     * Params: domainname
+     */
+    public function domainUndelete($params = array())
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $name = htmlspecialchars($params['domainname']);
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $trID = htmlspecialchars($this->prefix . '-domain-undelete-' . $clTRID);
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <delete>
+      <domain:delete xmlns:domain="urn:ietf:params:xml:ns:domain-1.0">
+        <domain:name>' . $name . '</domain:name>
+      </domain:delete>
+    </delete>
+    <extension>
+      <domain-ext:delete xmlns:domain-ext="http://www.eurid.eu/xml/epp/domain-ext-2.6">
+        <domain-ext:cancel/>
+      </domain-ext:delete>
+    </extension>
+    <clTRID>' . $trID . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $return = [
+                'code' => (int)$r->response->result->attributes()->code,
+                'msg' => (string)$r->response->result->msg,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    /**
      * domainRestore
      */
     public function domainRestore($params = array())
