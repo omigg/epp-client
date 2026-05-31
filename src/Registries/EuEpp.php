@@ -377,6 +377,11 @@ class EuEpp extends Epp
         </contact:chg>
       </contact:update>
     </update>
+    <extension>
+      <contact-ext:update xmlns:contact-ext="http://www.eurid.eu/xml/epp/contact-ext-1.4">
+        <contact-ext:chg/>
+      </contact-ext:update>
+    </extension>
     <clTRID>{{ clTRID }}</clTRID>
   </command>
 </epp>');

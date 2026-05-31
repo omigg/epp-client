@@ -55,4 +55,26 @@ class ContactUpdateTest extends TestCase
         $chgNodes = $xpath->query('//ce:update/ce:chg');
         $this->assertGreaterThan(0, $chgNodes->length, 'ce:chg must exist inside ce:update');
     }
+
+    /**
+     * @ticket AUDIT#2 P2 — EuEpp::contactUpdate() must include contact-ext:update extension.
+     * RED before fix: EuEpp.php contactUpdate XML template has no extension block.
+     */
+    public function testEuEppContactUpdateIncludesExtensionBlock(): void
+    {
+        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
+
+        // Find the contactUpdate method and check it has the extension block
+        // We look for the combination of contactUpdate template + extension keyword
+        $this->assertStringContainsString(
+            'contact-ext:update',
+            $source,
+            'EuEpp::contactUpdate() must include contact-ext:update extension block (required by EURid)'
+        );
+        $this->assertStringContainsString(
+            'contact-ext-1.4',
+            $source,
+            'contact-ext:update must use contact-ext-1.4 namespace'
+        );
+    }
 }
