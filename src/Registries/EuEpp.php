@@ -1239,6 +1239,70 @@ class EuEpp extends Epp
     }
 
     // -------------------------------------------------------------------------
+    // Poll (EURid override to parse poll-1.2:pollData extension)
+    // -------------------------------------------------------------------------
+
+    public function pollReq()
+    {
+        if (!$this->isLoggedIn) {
+            return ['code' => 2002, 'msg' => 'Command use error'];
+        }
+        $return = [];
+        try {
+            $clTRID = str_replace('.', '', round(microtime(1), 3));
+            $xml = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<epp xmlns="urn:ietf:params:xml:ns:epp-1.0">
+  <command>
+    <poll op="req"/>
+    <clTRID>' . htmlspecialchars($this->prefix . '-poll-req-' . $clTRID) . '</clTRID>
+  </command>
+</epp>';
+            $r = $this->writeRequest($xml);
+            $code = (int)$r->response->result->attributes()->code;
+            $msg = (string)$r->response->result->msg;
+            $messages = (int)($r->response->msgQ->attributes()->count ?? 0);
+            $last_id = (string)($r->response->msgQ->attributes()->id ?? '');
+            $qDate = (string)($r->response->msgQ->qDate ?? '');
+            $last_msg = (string)($r->response->msgQ->msg ?? '');
+
+            // Parse poll-1.2:pollData extension (EURid-specific)
+            $pollContext = $pollObjectType = $pollObject = $pollObjectUnicode = '';
+            $pollAction = $pollCode = $pollDetail = '';
+            if (isset($r->response->resData)) {
+                $pollData = $r->response->resData->children('http://www.eurid.eu/xml/epp/poll-1.2')->pollData;
+                if ($pollData->count() > 0) {
+                    $pollContext = (string)$pollData->context;
+                    $pollObjectType = (string)$pollData->objectType;
+                    $pollObject = (string)$pollData->object;
+                    $pollObjectUnicode = (string)$pollData->objectUnicode;
+                    $pollAction = (string)$pollData->action;
+                    $pollCode = (string)$pollData->code;
+                    $pollDetail = (string)$pollData->detail;
+                }
+            }
+
+            $return = [
+                'code' => $code,
+                'msg' => $msg,
+                'messages' => $messages,
+                'last_id' => $last_id,
+                'qDate' => $qDate,
+                'last_msg' => $last_msg,
+                'poll_context' => $pollContext,
+                'poll_objectType' => $pollObjectType,
+                'poll_object' => $pollObject,
+                'poll_objectUnicode' => $pollObjectUnicode,
+                'poll_action' => $pollAction,
+                'poll_code' => $pollCode,
+                'poll_detail' => $pollDetail,
+            ];
+        } catch (\Exception $e) {
+            $return = ['error' => $e->getMessage()];
+        }
+        return $return;
+    }
+
+    // -------------------------------------------------------------------------
     // NS Group operations (EURid-specific, nsgroup-1.1)
     // -------------------------------------------------------------------------
 

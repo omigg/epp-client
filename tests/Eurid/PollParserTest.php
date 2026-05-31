@@ -44,4 +44,24 @@ class PollParserTest extends TestCase
         $this->assertEquals('2110', (string)$pollData->code);
         $this->assertNotEmpty((string)$pollData->object);
     }
+
+    /**
+     * @ticket AUDIT#10 P3 — EuEpp::pollReq() must parse poll-1.2:pollData extension.
+     * RED before fix: EuEpp has no pollReq() override.
+     */
+    public function testEuEppPollReqOverrideExists(): void
+    {
+        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
+
+        $this->assertStringContainsString(
+            'function pollReq(',
+            $source,
+            'EuEpp must override pollReq() to parse poll-1.2:pollData extension'
+        );
+        $this->assertStringContainsString(
+            'poll-1.2',
+            $source,
+            'EuEpp::pollReq() must reference poll-1.2 namespace'
+        );
+    }
 }
