@@ -583,10 +583,10 @@ class EuEpp extends Epp
     <clTRID>{{ clTRID }}</clTRID>
   </command>
 </epp>');
-            $r = $this->writeRequest($xml);
-            $code = (int)$r->response->result->attributes()->code;
-            $msg = (string)$r->response->result->msg;
-            $r = $r->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->infData;
+            $response = $this->writeRequest($xml);
+            $code = (int)$response->response->result->attributes()->code;
+            $msg = (string)$response->response->result->msg;
+            $r = $response->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->infData;
             $name = (string)$r->name;
             $roid = (string)$r->roid;
             $status = array();
@@ -624,6 +624,39 @@ class EuEpp extends Epp
             $trDate = (string)$r->trDate;
             $authInfo = (string)$r->authInfo->pw;
 
+            // Parse domain-ext-2.6:infData extension
+            $onHold = $reserved = $quarantined = $suspended = $seized = $delayed = 'false';
+            $maxExtensionPeriod = '';
+            $registrantCountry = '';
+            $onsiteContacts = [];
+            $nsgroups = [];
+            $keygroup = '';
+            $deletionDate = '';
+            if (isset($response->response->extension)) {
+                $ext = $response->response->extension->children('http://www.eurid.eu/xml/epp/domain-ext-2.6');
+                if (isset($ext->infData)) {
+                    $inf = $ext->infData;
+                    $onHold = (string)$inf->onHold;
+                    $reserved = (string)$inf->reserved;
+                    $quarantined = (string)$inf->quarantined;
+                    $suspended = (string)$inf->suspended;
+                    $seized = (string)$inf->seized;
+                    $delayed = (string)$inf->delayed;
+                    $maxExtensionPeriod = (string)$inf->maxExtensionPeriod;
+                    $registrantCountry = (string)$inf->registrantCountry;
+                    $deletionDate = (string)$inf->deletionDate;
+                    foreach ($inf->contact as $c) {
+                        if ((string)$c->attributes()->type === 'onsite') {
+                            $onsiteContacts[] = (string)$c;
+                        }
+                    }
+                    foreach ($inf->nsgroup as $ng) {
+                        $nsgroups[] = (string)$ng;
+                    }
+                    $keygroup = (string)$inf->keygroup;
+                }
+            }
+
             $return = array(
                 'code' => $code,
                 'msg' => $msg,
@@ -641,7 +674,19 @@ class EuEpp extends Epp
                 'upDate' => $upDate,
                 'exDate' => $exDate,
                 'trDate' => $trDate,
-                'authInfo' => $authInfo
+                'authInfo' => $authInfo,
+                'onHold' => $onHold,
+                'reserved' => $reserved,
+                'quarantined' => $quarantined,
+                'suspended' => $suspended,
+                'seized' => $seized,
+                'delayed' => $delayed,
+                'maxExtensionPeriod' => $maxExtensionPeriod,
+                'registrantCountry' => $registrantCountry,
+                'onsiteContacts' => $onsiteContacts,
+                'nsgroups' => $nsgroups,
+                'keygroup' => $keygroup,
+                'deletionDate' => $deletionDate,
             );
         } catch (\Exception $e) {
             $return = array(

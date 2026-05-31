@@ -48,6 +48,31 @@ class DomainInfoParserTest extends TestCase
     }
 
     /**
+     * @ticket AUDIT#7 P2 — EuEpp::domainInfo() must parse domain-ext-2.6 extension.
+     * RED before fix: no domainInfo() override in EuEpp.php.
+     */
+    public function testEuEppDomainInfoOverrideExists(): void
+    {
+        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
+
+        // Find domainInfo method and check it references domain-ext-2.6
+        $domainInfoPos = strpos($source, 'function domainInfo(');
+        $this->assertNotFalse($domainInfoPos, 'EuEpp must override domainInfo()');
+
+        $methodSource = substr($source, $domainInfoPos, 6000);
+        $this->assertStringContainsString(
+            'domain-ext-2.6',
+            $methodSource,
+            'EuEpp::domainInfo() must parse domain-ext-2.6 infData extension'
+        );
+        $this->assertStringContainsString(
+            'onHold',
+            $methodSource,
+            'EuEpp::domainInfo() must return onHold field from domain-ext'
+        );
+    }
+
+    /**
      * @ticket AUDIT#7 P2 — domainInfo() does not parse domain-ext-2.6 extension.
      * EuEpp override must return these fields in the return array.
      */
