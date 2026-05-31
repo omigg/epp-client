@@ -178,21 +178,6 @@ class EuEpp extends Epp
     }
 
     /**
-     * contactCheck
-     */
-    public function contactCheck($params = array())
-    {
-        if (!$this->isLoggedIn) {
-            return array(
-                'code' => 2002,
-                'msg' => 'Command use error'
-            );
-        }
-        
-        throw new EppException("Contact check is not supported!");
-    }
-
-    /**
      * contactCreate
      */
     public function contactCreate($params = array())
