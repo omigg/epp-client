@@ -32,14 +32,74 @@ class EuEpp extends Epp
     protected function addLoginExtensions(\XMLWriter $xml): void
     {
         $xml->startElement('svcExtension');
-        $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/contact-ext-1.3');
-        $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/domain-ext-2.3');
+        $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/contact-ext-1.4');
+        $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/domain-ext-2.6');
         $xml->writeElement('extURI', 'urn:ietf:params:xml:ns:secDNS-1.1');
         $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/idn-1.0');
         $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/authInfo-1.1');
         $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/poll-1.2');
         $xml->writeElement('extURI', 'http://www.eurid.eu/xml/epp/homoglyph-1.0');
         $xml->endElement(); // svcExtension
+    }
+
+    /**
+     * connect
+     *
+     * EURid override: EURid EPP authenticates by clID/pw over TLS (plus IP
+     * allowlisting) and does NOT require a client certificate. The base
+     * Epp::connect() always injects 'local_cert'/'local_pk' into the SSL
+     * context; PHP treats an empty string as a (missing) cert file path and
+     * aborts with "Unable to set local cert chain file ''". Here the cert,
+     * key, passphrase and cafile are added only when non-empty, so a cert-less
+     * connection works while certificate auth is still fully supported.
+     */
+    public function connect($params = array())
+    {
+        $host = (string) ($params['host'] ?? '');
+        $port = (int) ($params['port'] ?? 700);
+        $timeout = (int) ($params['timeout'] ?? 30);
+        $tls = (string) ($params['tls'] ?? '1.2');
+        $bind = $params['bind'] ?? false;
+        $bindip = (string) ($params['bindip'] ?? '');
+
+        if ($tls !== '1.3' && $tls !== '1.2' && $tls !== '1.1') {
+            throw new EppException('Invalid TLS version specified.');
+        }
+
+        $ssl = [
+            'verify_peer' => (bool) ($params['verify_peer'] ?? false),
+            'verify_peer_name' => (bool) ($params['verify_peer_name'] ?? false),
+            'allow_self_signed' => (bool) ($params['allow_self_signed'] ?? true),
+            'min_tls_version' => $tls,
+        ];
+
+        // Only set these when provided — an empty value aborts the TLS handshake.
+        foreach (['cafile', 'local_cert', 'local_pk', 'passphrase'] as $sslKey) {
+            if (!empty($params[$sslKey])) {
+                $ssl[$sslKey] = (string) $params[$sslKey];
+            }
+        }
+
+        $opts = ['ssl' => $ssl];
+        if ($bind) {
+            $opts['socket'] = ['bindto' => $bindip];
+        }
+
+        $context = stream_context_create($opts);
+        $this->resource = stream_socket_client(
+            "tls://{$host}:{$port}",
+            $errno,
+            $errmsg,
+            $timeout,
+            STREAM_CLIENT_CONNECT,
+            $context
+        );
+
+        if (!$this->resource) {
+            throw new EppException("Cannot connect to server '{$host}': {$errmsg}");
+        }
+
+        return $this->readResponse();
     }
 
     /**
@@ -215,7 +275,7 @@ class EuEpp extends Epp
       </contact:create>
     </create>
       <extension>
-        <contact-ext:create xmlns:contact-ext="http://www.eurid.eu/xml/epp/contact-ext-1.3">
+        <contact-ext:create xmlns:contact-ext="http://www.eurid.eu/xml/epp/contact-ext-1.4">
           <contact-ext:type>{{ type }}</contact-ext:type>
           <contact-ext:lang>en</contact-ext:lang>
           <contact-ext:naturalPerson>{{ isNatural }}</contact-ext:naturalPerson>
