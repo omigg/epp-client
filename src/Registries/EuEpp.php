@@ -114,6 +114,55 @@ class EuEpp extends Epp
     }
 
     /**
+     * writeRequest override — surface EURid's <extValue><reason> on errors.
+     *
+     * The base Epp::writeRequest() throws only the bare <result><msg> on a 2xxx
+     * response, which hides the specific reason EURid returns (e.g. *why* a
+     * domainCreate is rejected by a data-management policy). We keep the identical
+     * transport but enrich the thrown message via resultErrorMessage().
+     */
+    public function writeRequest($xml)
+    {
+        $this->_request_log($xml);
+        if (fwrite($this->resource, pack('N', (strlen($xml) + 4)) . $xml) === false) {
+            throw new EppException('Error writing to the connection.');
+        }
+        $responseXml = $this->readResponse();
+        // Try to load the XML without namespace first
+        $r = simplexml_load_string($responseXml);
+        if ($r === false || !isset($r->response)) {
+            // If loading without namespace fails, try loading with the epp namespace
+            $r = simplexml_load_string($responseXml, null, 0, 'epp', true);
+        }
+        if ($r === false) {
+            throw new EppException('Error parsing the XML response.');
+        }
+        if (isset($r->response->result) && (int)$r->response->result->attributes()->code >= 2000) {
+            throw new EppException($this->resultErrorMessage($r->response->result));
+        }
+        return $r;
+    }
+
+    /**
+     * Build an error message from an EPP <result>: the <msg> plus any
+     * <extValue><reason> entries EURid attaches to explain the rejection.
+     */
+    protected function resultErrorMessage(\SimpleXMLElement $result): string
+    {
+        $msg = trim((string)$result->msg);
+
+        $reasons = array();
+        foreach ($result->extValue as $extValue) {
+            $reason = trim((string)$extValue->reason);
+            if ($reason !== '') {
+                $reasons[] = $reason;
+            }
+        }
+
+        return $reasons === array() ? $msg : $msg . ' — ' . implode('; ', $reasons);
+    }
+
+    /**
      * hostCheck
      */
     public function hostCheck($params = array())

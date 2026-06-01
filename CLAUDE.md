@@ -20,6 +20,24 @@
 > Pozn.: starší dokumentace mluvila o `src/Epp/Extensions/EU/` a `tests/Eurid/` — ty
 > **neexistují**. Platí cesty výše.
 
+## Připojení bez certifikátu (EURid) + princip override
+
+**EURid se k registru připojuje BEZ klientského certifikátu.** Autentizace = `clID`/`pw`
+přes TLS + **IP allowlisting** (Registrar Extranet). Klientský cert se nepoužívá.
+
+To je vyřešené **přetížením `connect()` v `EuEpp`** (ne v base): base `Epp::connect()` vždy
+vkládá `local_cert`/`local_pk` do SSL kontextu a PHP prázdný řetězec bere jako (chybějící)
+cestu k cert souboru → handshake spadne na *"Unable to set local cert chain file ''"*.
+`EuEpp::connect()` přidává `cafile`/`local_cert`/`local_pk`/`passphrase` **jen když nejsou
+prázdné**, takže cert-less spojení funguje a cert auth zůstává podporovaná.
+
+> **Princip (drž se ho):** EURid-specifické odchylky od chování base třídy řeš
+> **přetížením metody v `EuEpp`**, NIKDY úpravou sdíleného `src/Epp.php` (mění chování
+> všech registry → jen po výslovné dohodě). Aktuální EuEpp overridy z tohoto důvodu:
+> - `connect()` — připojení bez certifikátu (viz výše),
+> - `writeRequest()` — vyzvedne EURid `<extValue><reason>` z chybové odpovědi a přidá ho
+>   do `EppException` (base vyhazuje jen holé `<result><msg>`, takže důvod zamítnutí mizel).
+
 ## Coding style
 - PSR-12 (Laravel/Symfony standard), PHP `^8.3`
 - Drž se stylu okolního kódu v `EuEpp.php` (XMLWriter, `$params = array()` signatury)
@@ -28,11 +46,13 @@
 ## Testy — harness je aktivní (Fáze 2 hotova)
 `composer.json` má `require-dev phpunit/phpunit` a script `test`. Spouštěj:
 ```bash
-composer test                                    # všechny testy (33 zelených)
-composer test -- --filter=Eurid                  # jen Eurid testy
+vendor/bin/phpunit                               # všechny testy (713 zelených)
+vendor/bin/phpunit --filter=Eurid                # jen Eurid testy
 vendor/bin/phpstan analyse src/Registries/EuEpp.php
 vendor/bin/php-cs-fixer fix --dry-run src/Registries/EuEpp.php
 ```
+> Pozn.: `composer test` / `php composer.phar test` v tomto prostředí **padá jako root**
+> (Composer odmítá pluginy pod root) → spouštěj `vendor/bin/phpunit` přímo.
 
 ## Workflow: když edituješ
 
