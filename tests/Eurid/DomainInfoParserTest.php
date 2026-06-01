@@ -47,29 +47,27 @@ class DomainInfoParserTest extends TestCase
         $this->assertContains('b.somedomain.eu', $ns);
     }
 
-    /**
-     * @ticket AUDIT#7 P2 — EuEpp::domainInfo() must parse domain-ext-2.6 extension.
-     * RED before fix: no domainInfo() override in EuEpp.php.
-     */
-    public function testEuEppDomainInfoOverrideExists(): void
+    public function testEuEppDomainInfoParsesExtensionAndEscapesAuthInfo(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
+        $secret = 'abc]]>$1<&';
+        $client = new EuEppTestDouble(array(file_get_contents($this->fixtureDir . '/domain-info-resp.xml')));
 
-        // Find domainInfo method and check it references domain-ext-2.6
-        $domainInfoPos = strpos($source, 'function domainInfo(');
-        $this->assertNotFalse($domainInfoPos, 'EuEpp must override domainInfo()');
+        $result = $client->domainInfo(array(
+            'domainname' => 'somedomain.eu',
+            'authInfoPw' => $secret,
+        ));
 
-        $methodSource = substr($source, $domainInfoPos, 6000);
-        $this->assertStringContainsString(
-            'domain-ext-2.6',
-            $methodSource,
-            'EuEpp::domainInfo() must parse domain-ext-2.6 infData extension'
-        );
-        $this->assertStringContainsString(
-            'onHold',
-            $methodSource,
-            'EuEpp::domainInfo() must return onHold field from domain-ext'
-        );
+        $this->assertSame(1000, $result['code']);
+        $this->assertSame('false', $result['onHold']);
+        $this->assertSame('BE', $result['registrantCountry']);
+        $this->assertContains('nsgroup-102021120830', $result['nsgroups']);
+
+        $dom = new \DOMDocument();
+        $this->assertTrue($dom->loadXML($client->requests[0]));
+        $xpath = new \DOMXPath($dom);
+        $xpath->registerNamespace('domain', 'urn:ietf:params:xml:ns:domain-1.0');
+
+        $this->assertSame($secret, $xpath->evaluate('string(//domain:authInfo/domain:pw)'));
     }
 
     /**

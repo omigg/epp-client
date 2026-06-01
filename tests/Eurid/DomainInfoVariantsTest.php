@@ -22,7 +22,11 @@ class DomainInfoVariantsTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->examplesDir = realpath(__DIR__ . '/../../..' . '/docs-eurid/EPP_examples/domains/domain-info');
+        $examplesDir = realpath(__DIR__ . '/../../..' . '/docs-eurid/EPP_examples/domains/domain-info');
+        if ($examplesDir === false) {
+            self::markTestSkipped('docs-eurid/EPP_examples is not available.');
+        }
+        $this->examplesDir = $examplesDir;
     }
 
     /** @return array<string, array{string}> */

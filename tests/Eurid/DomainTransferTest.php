@@ -16,7 +16,11 @@ class DomainTransferTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->examplesDir = realpath(__DIR__ . '/../../..' . '/docs-eurid/EPP_examples/domains/domain-transfer');
+        $examplesDir = realpath(__DIR__ . '/../../..' . '/docs-eurid/EPP_examples/domains/domain-transfer');
+        if ($examplesDir === false) {
+            self::markTestSkipped('docs-eurid/EPP_examples is not available.');
+        }
+        $this->examplesDir = $examplesDir;
     }
 
     // -------------------------------------------------------------------------

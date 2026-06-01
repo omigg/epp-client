@@ -51,28 +51,26 @@ class ContactInfoParserTest extends TestCase
         $this->assertEquals('false', (string)$ext->naturalPerson, 'contact-ext naturalPerson must be parsed');
     }
 
-    /**
-     * @ticket AUDIT#3 P2 — EuEpp::contactInfo() must return euridType, euridLang, naturalPerson.
-     * RED before fix: EuEpp has no contactInfo() override so ext fields are never returned.
-     */
-    public function testEuEppContactInfoOverrideExists(): void
+    public function testEuEppContactInfoParsesExtensionAndEscapesAuthInfo(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
+        $secret = 'abc]]>$1<&';
+        $client = new EuEppTestDouble(array(file_get_contents($this->fixtureDir . '/contact-info-resp.xml')));
 
-        $this->assertStringContainsString(
-            'contactInfo',
-            $source,
-            'EuEpp must override contactInfo() to parse contact-ext-1.4 extension fields'
-        );
-        $this->assertStringContainsString(
-            'contact-ext-1.4',
-            $source,
-            'EuEpp::contactInfo() must reference contact-ext-1.4 namespace for extension parsing'
-        );
-        $this->assertStringContainsString(
-            'euridType',
-            $source,
-            'EuEpp::contactInfo() must return euridType field from contact-ext:infData'
-        );
+        $result = $client->contactInfo(array(
+            'contact' => 'c57',
+            'authInfoPw' => $secret,
+        ));
+
+        $this->assertSame(1000, $result['code']);
+        $this->assertSame('tech', $result['euridType']);
+        $this->assertSame('en', $result['euridLang']);
+        $this->assertSame('false', $result['naturalPerson']);
+
+        $dom = new \DOMDocument();
+        $this->assertTrue($dom->loadXML($client->requests[0]));
+        $xpath = new \DOMXPath($dom);
+        $xpath->registerNamespace('contact', 'urn:ietf:params:xml:ns:contact-1.0');
+
+        $this->assertSame($secret, $xpath->evaluate('string(//contact:authInfo/contact:pw)'));
     }
 }

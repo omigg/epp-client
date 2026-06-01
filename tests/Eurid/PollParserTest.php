@@ -45,23 +45,16 @@ class PollParserTest extends TestCase
         $this->assertNotEmpty((string)$pollData->object);
     }
 
-    /**
-     * @ticket AUDIT#10 P3 — EuEpp::pollReq() must parse poll-1.2:pollData extension.
-     * RED before fix: EuEpp has no pollReq() override.
-     */
-    public function testEuEppPollReqOverrideExists(): void
+    public function testEuEppPollReqParsesPollDataExtension(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
+        $client = new EuEppTestDouble(array(file_get_contents($this->fixtureDir . '/poll-req-resp.xml')));
 
-        $this->assertStringContainsString(
-            'function pollReq(',
-            $source,
-            'EuEpp must override pollReq() to parse poll-1.2:pollData extension'
-        );
-        $this->assertStringContainsString(
-            'poll-1.2',
-            $source,
-            'EuEpp::pollReq() must reference poll-1.2 namespace'
-        );
+        $result = $client->pollReq();
+
+        $this->assertSame(1301, $result['code']);
+        $this->assertSame('LEGAL', $result['poll_context']);
+        $this->assertSame('DOMAIN', $result['poll_objectType']);
+        $this->assertSame('SUSPENDED', $result['poll_action']);
+        $this->assertStringContainsString('<poll op="req"/>', $client->requests[0]);
     }
 }

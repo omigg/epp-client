@@ -18,6 +18,9 @@ class DomainRenewTest extends TestCase
     {
         $this->examplesDir = __DIR__ . '/../../..' . '/docs-eurid/EPP_examples/domains/domain-renew';
         $this->examplesDir = realpath($this->examplesDir) ?: $this->examplesDir;
+        if (!is_dir($this->examplesDir)) {
+            self::markTestSkipped('docs-eurid/EPP_examples is not available.');
+        }
     }
 
     /** @return array<string, array{string, int, string}> */

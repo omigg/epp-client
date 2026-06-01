@@ -34,20 +34,42 @@ class DomainQualityInfoTest extends TestCase
         $this->assertNotEmpty((string)$inf->name);
     }
 
-    /** @ticket AUDIT P4 */
-    public function testEuEppHasDnsQualityInfoMethod(): void
+    public function testLoginAdvertisesDnsQualityObjectUri(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        $this->assertStringContainsString('function dnsQualityInfo(', $source);
+        $client = new EuEppTestDouble(array(EuEppTestDouble::successResponse()));
+
+        $result = $client->login(array(
+            'prefix' => 'test',
+            'clID' => 't000001',
+            'pw' => 'Pass123!',
+        ));
+
+        $this->assertSame(1000, $result['code']);
+
+        $dom = new \DOMDocument();
+        $dom->loadXML($client->requests[0]);
+        $xpath = new \DOMXPath($dom);
+        $xpath->registerNamespace('epp', 'urn:ietf:params:xml:ns:epp-1.0');
+
+        $objUris = array();
+        foreach ($xpath->query('//epp:objURI') as $objUri) {
+            $objUris[] = $objUri->textContent;
+        }
+
+        $this->assertContains('http://www.eurid.eu/xml/epp/dnsQuality-2.0', $objUris);
     }
 
     public function testDnsQualityInfoMethodUsesCorrectNamespace(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        preg_match('/public function dnsQualityInfo\([^)]*\).*?(?=\n    (?:public|protected|private) function |\z)/s', $source, $matches);
-        $this->assertNotEmpty($matches, 'dnsQualityInfo must exist');
-        $this->assertStringContainsString('dnsQuality-2.0', $matches[0]);
-        $this->assertStringContainsString('score', $matches[0]);
+        $client = new EuEppTestDouble(array(file_get_contents($this->fixtureDir . '/domain-dnsquality-resp.xml')));
+
+        $result = $client->dnsQualityInfo(array('domainname' => 'somedomain.eu'));
+
+        $this->assertSame(1000, $result['code']);
+        $this->assertSame('somedomain.eu', $result['name']);
+        $this->assertSame('10000', $result['score']);
+        $this->assertStringContainsString('dnsQuality-2.0', $client->requests[0]);
+        $this->assertStringContainsString('<dnsQuality:name>somedomain.eu</dnsQuality:name>', $client->requests[0]);
     }
 
     // --- dnssecEligibilityInfo ---
@@ -68,19 +90,16 @@ class DomainQualityInfoTest extends TestCase
         $this->assertNotEmpty((string)$inf->msg);
     }
 
-    /** @ticket AUDIT P4 */
-    public function testEuEppHasDnssecEligibilityInfoMethod(): void
-    {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        $this->assertStringContainsString('function dnssecEligibilityInfo(', $source);
-    }
-
     public function testDnssecEligibilityInfoMethodUsesCorrectNamespace(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        preg_match('/public function dnssecEligibilityInfo\([^)]*\).*?(?=\n    (?:public|protected|private) function |\z)/s', $source, $matches);
-        $this->assertNotEmpty($matches, 'dnssecEligibilityInfo must exist');
-        $this->assertStringContainsString('dnssecEligibility-1.0', $matches[0]);
-        $this->assertStringContainsString('eligible', $matches[0]);
+        $client = new EuEppTestDouble(array(file_get_contents($this->fixtureDir . '/domain-dnsseceligibility-resp.xml')));
+
+        $result = $client->dnssecEligibilityInfo(array('domainname' => 'somedomain.eu'));
+
+        $this->assertSame(1000, $result['code']);
+        $this->assertSame('somedomain.eu', $result['name']);
+        $this->assertSame('true', $result['eligible']);
+        $this->assertStringContainsString('dnssecEligibility-1.0', $client->requests[0]);
+        $this->assertStringContainsString('<dnssecEligibility:name>somedomain.eu</dnssecEligibility:name>', $client->requests[0]);
     }
 }

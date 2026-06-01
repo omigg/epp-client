@@ -26,9 +26,12 @@ class OfficialExamplesWellFormedTest extends TestCase
     /** @return array<string, array{string}> */
     public static function officialExampleProvider(): array
     {
-        // epp-client/tests/../.. = /home/omig/project/eurid/ → docs-eurid/EPP_examples
         $base = __DIR__ . '/../../..' . '/docs-eurid/EPP_examples';
-        $base = realpath($base) ?: $base;
+        $base = realpath($base);
+        if ($base === false) {
+            return array('docs-eurid missing' => array(''));
+        }
+
         $files = [];
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($base, \RecursiveDirectoryIterator::SKIP_DOTS)
@@ -46,6 +49,10 @@ class OfficialExamplesWellFormedTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('officialExampleProvider')]
     public function testExampleIsWellFormed(string $path): void
     {
+        if ($path === '') {
+            self::markTestSkipped('docs-eurid/EPP_examples is not available.');
+        }
+
         $content = file_get_contents($path);
         $this->assertNotEmpty($content, "File must not be empty: $path");
 
@@ -66,6 +73,10 @@ class OfficialExamplesWellFormedTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('officialExampleProvider')]
     public function testExampleHasEppRootElement(string $path): void
     {
+        if ($path === '') {
+            self::markTestSkipped('docs-eurid/EPP_examples is not available.');
+        }
+
         $dom = new \DOMDocument();
         $dom->loadXML(file_get_contents($path));
         $root = $dom->documentElement;

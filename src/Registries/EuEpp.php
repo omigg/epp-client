@@ -21,6 +21,7 @@ class EuEpp extends Epp
     {
         $xml->writeElement('objURI', 'urn:ietf:params:xml:ns:domain-1.0');
         $xml->writeElement('objURI', 'urn:ietf:params:xml:ns:contact-1.0');
+        $xml->writeElement('objURI', 'http://www.eurid.eu/xml/epp/dnsQuality-2.0');
         $xml->writeElement('objURI', 'http://www.eurid.eu/xml/epp/nsgroup-1.1');
         $xml->writeElement('objURI', 'http://www.eurid.eu/xml/epp/keygroup-1.1');
         $xml->writeElement('objURI', 'http://www.eurid.eu/xml/epp/registrarFinance-1.0');
@@ -100,6 +101,16 @@ class EuEpp extends Epp
         }
 
         return $this->readResponse();
+    }
+
+    private function xmlEscape($value): string
+    {
+        return htmlspecialchars((string)$value, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    private function pregReplacement($value): string
+    {
+        return strtr((string)$value, array('\\' => '\\\\', '$' => '\\$'));
     }
 
     /**
@@ -198,8 +209,13 @@ class EuEpp extends Epp
             $from[] = '/{{ id }}/';
             $to[] = htmlspecialchars($params['contact']);
             $from[] = '/{{ authInfo }}/';
-            $authInfo = (isset($params['authInfoPw']) ? "<contact:authInfo>\n<contact:pw><![CDATA[{$params['authInfoPw']}]]></contact:pw>\n</contact:authInfo>" : '');
-            $to[] = $authInfo;
+            $authInfo = '';
+            if (isset($params['authInfoPw'])) {
+                $authInfo = '<contact:authInfo>' . "\n"
+                    . '<contact:pw>' . $this->xmlEscape($params['authInfoPw']) . '</contact:pw>' . "\n"
+                    . '</contact:authInfo>';
+            }
+            $to[] = $this->pregReplacement($authInfo);
             $from[] = '/{{ clTRID }}/';
             $microtime = str_replace('.', '', round(microtime(1), 3));
             $to[] = htmlspecialchars($this->prefix . '-contact-info-' . $microtime);
@@ -560,8 +576,13 @@ class EuEpp extends Epp
             $from[] = '/{{ domainname }}/';
             $to[] = htmlspecialchars($params['domainname']);
             $from[] = '/{{ authInfo }}/';
-            $authInfo = (!empty($params['authInfoPw']) ? "<domain:authInfo>\n<domain:pw><![CDATA[{$params['authInfoPw']}]]></domain:pw>\n</domain:authInfo>" : '');
-            $to[] = $authInfo;
+            $authInfo = '';
+            if (!empty($params['authInfoPw'])) {
+                $authInfo = '<domain:authInfo>' . "\n"
+                    . '<domain:pw>' . $this->xmlEscape($params['authInfoPw']) . '</domain:pw>' . "\n"
+                    . '</domain:authInfo>';
+            }
+            $to[] = $this->pregReplacement($authInfo);
             $from[] = '/{{ clTRID }}/';
             $microtime = str_replace('.', '', round(microtime(1), 3));
             $to[] = htmlspecialchars($this->prefix . '-domain-info-' . $microtime);
@@ -711,14 +732,31 @@ class EuEpp extends Epp
 
         $return = array();
         try {
-            // Step 1: Fetch current nameservers via domain info
-            $from = $to = array();
-            $from[] = '/{{ name }}/';
-            $to[] = htmlspecialchars($params['domainname']);
-            $from[] = '/{{ clTRID }}/';
-            $clTRID = str_replace('.', '', round(microtime(1), 3));
-            $to[] = htmlspecialchars($this->prefix . '-domain-info-' . $clTRID);
-            $xml = preg_replace($from, $to, '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+            $add = $rem = array();
+            $extAddItems = array();
+            $extRemItems = array();
+
+            foreach ((array)($params['nsgroups_add'] ?? []) as $ng) {
+                $extAddItems[] = '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
+            }
+            foreach ((array)($params['nsgroups_rem'] ?? []) as $ng) {
+                $extRemItems[] = '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
+            }
+            foreach ((array)($params['keygroups_add'] ?? []) as $kg) {
+                $extAddItems[] = '<domain-ext:keygroup>' . htmlspecialchars($kg) . '</domain-ext:keygroup>';
+            }
+            foreach ((array)($params['keygroups_rem'] ?? []) as $kg) {
+                $extRemItems[] = '<domain-ext:keygroup>' . htmlspecialchars($kg) . '</domain-ext:keygroup>';
+            }
+
+            if (array_key_exists('nss', $params)) {
+                $from = $to = array();
+                $from[] = '/{{ name }}/';
+                $to[] = htmlspecialchars($params['domainname']);
+                $from[] = '/{{ clTRID }}/';
+                $clTRID = str_replace('.', '', round(microtime(1), 3));
+                $to[] = htmlspecialchars($this->prefix . '-domain-info-' . $clTRID);
+                $xml = preg_replace($from, $to, '<?xml version="1.0" encoding="UTF-8" standalone="no"?>
         <epp xmlns="urn:ietf:params:xml:ns:epp-1.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:schemaLocation="urn:ietf:params:xml:ns:epp-1.0 epp-1.0.xsd">
@@ -733,79 +771,63 @@ class EuEpp extends Epp
             <clTRID>{{ clTRID }}</clTRID>
           </command>
         </epp>');
-            $r = $this->writeRequest($xml);
-            $r = $r->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->infData;
+                $r = $this->writeRequest($xml);
+                $r = $r->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->infData;
 
-            // Step 2: Parse existing nameservers
-            $currentNs = array();
-            foreach ($r->ns->hostAttr as $hostAttr) {
-                $hostName = (string)$hostAttr->hostName;
+                $currentNs = array();
+                foreach ($r->ns->hostAttr as $hostAttr) {
+                    $hostName = (string)$hostAttr->hostName;
+                    $ipv4 = '';
+                    $ipv6 = '';
 
-                // Initialize IPv4 and IPv6 as empty
-                $ipv4 = '';
-                $ipv6 = '';
+                    foreach ($hostAttr->hostAddr as $hostAddr) {
+                        $ipType = (string)$hostAddr->attributes()->ip;
+                        if ($ipType === 'v4') {
+                            $ipv4 = (string)$hostAddr;
+                        } elseif ($ipType === 'v6') {
+                            $ipv6 = (string)$hostAddr;
+                        }
+                    }
 
-                // Parse <domain:hostAddr> elements
-                foreach ($hostAttr->hostAddr as $hostAddr) {
-                    $ipType = (string)$hostAddr->attributes()->ip; // Get the 'ip' attribute (v4 or v6)
-                    if ($ipType === 'v4') {
-                        $ipv4 = (string)$hostAddr;
-                    } elseif ($ipType === 'v6') {
-                        $ipv6 = (string)$hostAddr;
+                    $currentNs[$hostName] = array_filter(array(
+                        'hostName' => $hostName,
+                        'ipv4' => $ipv4,
+                        'ipv6' => $ipv6
+                    ));
+                }
+
+                $desiredHostNames = array();
+                foreach ((array)$params['nss'] as $ns) {
+                    if (is_array($ns)) {
+                        if (empty($ns['hostName'])) {
+                            throw new \InvalidArgumentException('Nameserver hostName is required.');
+                        }
+                        $desiredHostNames[] = $ns['hostName'];
+                    } else {
+                        $desiredHostNames[] = $ns;
                     }
                 }
 
-                // Add to the current nameservers list
-                $currentNs[$hostName] = array_filter([
-                    'hostName' => $hostName,
-                    'ipv4' => $ipv4,
-                    'ipv6' => $ipv6
-                ]);
-            }
+                foreach ((array)$params['nss'] as $ns) {
+                    if (is_array($ns)) {
+                        $hostName = $ns['hostName'];
+                        $ipv4 = $ns['ipv4'] ?? '';
+                        $ipv6 = $ns['ipv6'] ?? '';
+                        $nsKey = $hostName . ($ipv4 ? "|v4:$ipv4" : '') . ($ipv6 ? "|v6:$ipv6" : '');
 
-            // Step 3: Determine changes (additions, removals)
-            $add = $rem = array();
-            foreach ($params['nss'] as $ns) {
-                if (is_array($ns)) {
-                    $hostName = $ns['hostName'];
-                    $ipv4 = $ns['ipv4'] ?? '';
-                    $ipv6 = $ns['ipv6'] ?? '';
-                    $nsKey = $hostName . ($ipv4 ? "|v4:$ipv4" : '') . ($ipv6 ? "|v6:$ipv6" : '');
-
-                    if (!isset($currentNs[$hostName]) || $currentNs[$hostName] != $ns) {
-                        $add[$nsKey] = $ns;
-                    }
-                } else {
-                    // Handle simple hostObj case
-                    if (!isset($currentNs[$ns])) {
-                        $add[$ns] = ['hostName' => $ns];
+                        if (!isset($currentNs[$hostName]) || $currentNs[$hostName] != $ns) {
+                            $add[$nsKey] = $ns;
+                        }
+                    } elseif (!isset($currentNs[$ns])) {
+                        $add[$ns] = array('hostName' => $ns);
                     }
                 }
-            }
 
-            foreach ($currentNs as $hostName => $nsData) {
-                if (!in_array($hostName, array_column($params['nss'], 'hostName'))) {
-                    $rem[$hostName] = $nsData;
+                foreach ($currentNs as $hostName => $nsData) {
+                    if (!in_array($hostName, $desiredHostNames, true)) {
+                        $rem[$hostName] = $nsData;
+                    }
                 }
-            }
-
-            // Step 4: Generate update XML
-            $extAddItems = [];
-            $extRemItems = [];
-
-            // Collect nsgroup adds/rems from params (direct nsgroup changes, no current-state diff)
-            foreach ((array)($params['nsgroups_add'] ?? []) as $ng) {
-                $extAddItems[] = '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
-            }
-            foreach ((array)($params['nsgroups_rem'] ?? []) as $ng) {
-                $extRemItems[] = '<domain-ext:nsgroup>' . htmlspecialchars($ng) . '</domain-ext:nsgroup>';
-            }
-            // Collect keygroup adds/rems
-            foreach ((array)($params['keygroups_add'] ?? []) as $kg) {
-                $extAddItems[] = '<domain-ext:keygroup>' . htmlspecialchars($kg) . '</domain-ext:keygroup>';
-            }
-            foreach ((array)($params['keygroups_rem'] ?? []) as $kg) {
-                $extRemItems[] = '<domain-ext:keygroup>' . htmlspecialchars($kg) . '</domain-ext:keygroup>';
             }
 
             if (!empty($add) || !empty($rem) || !empty($extAddItems) || !empty($extRemItems)) {

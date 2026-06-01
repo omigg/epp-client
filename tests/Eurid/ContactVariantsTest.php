@@ -18,7 +18,11 @@ class ContactVariantsTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->baseDir = realpath(__DIR__ . '/../../..' . '/docs-eurid/EPP_examples/contacts');
+        $baseDir = realpath(__DIR__ . '/../../..' . '/docs-eurid/EPP_examples/contacts');
+        if ($baseDir === false) {
+            self::markTestSkipped('docs-eurid/EPP_examples is not available.');
+        }
+        $this->baseDir = $baseDir;
     }
 
     /** @return array<string, array{string}> */

@@ -35,20 +35,16 @@ class RegistrarInfoTest extends TestCase
         $this->assertNotEmpty((string)$inf->availableAmount);
     }
 
-    /** @ticket AUDIT P3 */
-    public function testEuEppHasRegistrarFinanceInfoMethod(): void
-    {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        $this->assertStringContainsString('function registrarFinanceInfo(', $source);
-    }
-
     public function testRegistrarFinanceInfoMethodParsesResponse(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        preg_match('/public function registrarFinanceInfo\([^)]*\).*?(?=\n    (?:public|protected|private) function |\z)/s', $source, $matches);
-        $this->assertNotEmpty($matches);
-        $this->assertStringContainsString('registrarFinance-1.0', $matches[0]);
-        $this->assertStringContainsString('paymentMode', $matches[0]);
+        $client = new EuEppTestDouble(array(file_get_contents($this->fixtureDir . '/registrar-finance-resp.xml')));
+
+        $result = $client->registrarFinanceInfo();
+
+        $this->assertSame(1000, $result['code']);
+        $this->assertSame('PRE_PAYMENT', $result['paymentMode']);
+        $this->assertNotEmpty($result['availableAmount']);
+        $this->assertStringContainsString('registrarFinance-1.0', $client->requests[0]);
     }
 
     // --- registrarHitPointsInfo ---
@@ -62,20 +58,15 @@ class RegistrarInfoTest extends TestCase
         $this->assertIsNumeric((string)$inf->nbrHitPoints);
     }
 
-    /** @ticket AUDIT P4 */
-    public function testEuEppHasRegistrarHitPointsInfoMethod(): void
-    {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        $this->assertStringContainsString('function registrarHitPointsInfo(', $source);
-    }
-
     public function testRegistrarHitPointsInfoMethodParsesResponse(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        preg_match('/public function registrarHitPointsInfo\([^)]*\).*?(?=\n    (?:public|protected|private) function |\z)/s', $source, $matches);
-        $this->assertNotEmpty($matches);
-        $this->assertStringContainsString('registrarHitPoints-1.0', $matches[0]);
-        $this->assertStringContainsString('nbrHitPoints', $matches[0]);
+        $client = new EuEppTestDouble(array(file_get_contents($this->fixtureDir . '/registrar-hitpoints-resp.xml')));
+
+        $result = $client->registrarHitPointsInfo();
+
+        $this->assertSame(1000, $result['code']);
+        $this->assertIsNumeric($result['nbrHitPoints']);
+        $this->assertStringContainsString('registrarHitPoints-1.0', $client->requests[0]);
     }
 
     // --- registrationLimitsInfo ---
@@ -88,19 +79,14 @@ class RegistrarInfoTest extends TestCase
         $this->assertNotNull((string)$inf->monthlyRegistrations);
     }
 
-    /** @ticket AUDIT P4 */
-    public function testEuEppHasRegistrationLimitsInfoMethod(): void
-    {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        $this->assertStringContainsString('function registrationLimitsInfo(', $source);
-    }
-
     public function testRegistrationLimitsInfoMethodParsesResponse(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        preg_match('/public function registrationLimitsInfo\([^)]*\).*?(?=\n    (?:public|protected|private) function |\z)/s', $source, $matches);
-        $this->assertNotEmpty($matches);
-        $this->assertStringContainsString('registrationLimit-1.1', $matches[0]);
-        $this->assertStringContainsString('monthlyRegistrations', $matches[0]);
+        $client = new EuEppTestDouble(array(file_get_contents($this->fixtureDir . '/registrar-reglimits-resp.xml')));
+
+        $result = $client->registrationLimitsInfo();
+
+        $this->assertSame(1000, $result['code']);
+        $this->assertNotSame('', $result['monthlyRegistrations']);
+        $this->assertStringContainsString('registrationLimit-1.1', $client->requests[0]);
     }
 }

@@ -46,25 +46,51 @@ class DomainUpdateExtTest extends TestCase
         $this->assertNotEmpty($onsiteRem, 'domain-ext:rem onsite contact required');
     }
 
-    // --- Source code checks for domainUpdateNS ---
-
-    /** @ticket AUDIT P3 — domainUpdateNS must send domain-ext:update when nsgroups param is set */
-    public function testDomainUpdateNsSupportsNsgroup(): void
+    public function testDomainUpdateNsSendsNsgroupExtensionWithoutNameserverDiff(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        preg_match('/public function domainUpdateNS\([^)]*\).*?(?=\n    (?:public|protected|private) function |\z)/s', $source, $matches);
-        $this->assertNotEmpty($matches, 'domainUpdateNS must exist');
-        $this->assertStringContainsString('domain-ext:nsgroup', $matches[0], 'domainUpdateNS must support nsgroup in domain-ext:update');
+        $client = new EuEppTestDouble();
+
+        $result = $client->domainUpdateNS(array(
+            'domainname' => 'somedomain.eu',
+            'nsgroups_add' => array('nsgroup-add'),
+            'nsgroups_rem' => array('nsgroup-rem'),
+            'keygroups_add' => array('keygroup-add'),
+        ));
+
+        $this->assertSame(1000, $result['code']);
+        $this->assertCount(1, $client->requests, 'Extension-only update must not fetch current nameservers');
+
+        $dom = new \DOMDocument();
+        $dom->loadXML($client->requests[0]);
+        $xpath = new \DOMXPath($dom);
+        $xpath->registerNamespace('domain', 'urn:ietf:params:xml:ns:domain-1.0');
+        $xpath->registerNamespace('domain-ext', 'http://www.eurid.eu/xml/epp/domain-ext-2.6');
+
+        $this->assertSame('nsgroup-add', $xpath->evaluate('string(//domain-ext:update/domain-ext:add/domain-ext:nsgroup)'));
+        $this->assertSame('nsgroup-rem', $xpath->evaluate('string(//domain-ext:update/domain-ext:rem/domain-ext:nsgroup)'));
+        $this->assertSame('keygroup-add', $xpath->evaluate('string(//domain-ext:update/domain-ext:add/domain-ext:keygroup)'));
+        $this->assertSame(0, $xpath->query('//domain:add/domain:ns|//domain:rem/domain:ns')->length);
     }
 
-    // --- Source code checks for domainUpdateContact ---
-
-    /** @ticket AUDIT P3 — domainUpdateContact must send domain-ext:update for onsite/reseller contacts */
-    public function testDomainUpdateContactSupportsOnsite(): void
+    public function testDomainUpdateContactSendsOnsiteExtension(): void
     {
-        $source = file_get_contents(__DIR__ . '/../../src/Registries/EuEpp.php');
-        preg_match('/public function domainUpdateContact\([^)]*\).*?(?=\n    (?:public|protected|private) function |\z)/s', $source, $matches);
-        $this->assertNotEmpty($matches, 'domainUpdateContact must exist');
-        $this->assertStringContainsString('domain-ext:contact', $matches[0], 'domainUpdateContact must support onsite contacts via domain-ext:update');
+        $client = new EuEppTestDouble();
+
+        $result = $client->domainUpdateContact(array(
+            'domainname' => 'somedomain.eu',
+            'contacttype' => 'onsite',
+            'new_contactid' => 'c-new',
+            'old_contactid' => 'c-old',
+        ));
+
+        $this->assertSame(1000, $result['code']);
+
+        $dom = new \DOMDocument();
+        $dom->loadXML($client->requests[0]);
+        $xpath = new \DOMXPath($dom);
+        $xpath->registerNamespace('domain-ext', 'http://www.eurid.eu/xml/epp/domain-ext-2.6');
+
+        $this->assertSame('c-new', $xpath->evaluate('string(//domain-ext:update/domain-ext:add/domain-ext:contact[@type="onsite"])'));
+        $this->assertSame('c-old', $xpath->evaluate('string(//domain-ext:update/domain-ext:rem/domain-ext:contact[@type="onsite"])'));
     }
 }
